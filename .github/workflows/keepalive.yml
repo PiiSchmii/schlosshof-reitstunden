@@ -1,0 +1,27 @@
+# Hält die Supabase-Datenbank wach (kostenlose Projekte pausieren nach 7 Tagen ohne Zugriff).
+# Läuft alle 2 Tage. Der Schlüssel unten ist der öffentliche Schlüssel aus config.js – er gibt keinen Datenzugriff.
+name: Datenbank wach halten
+
+on:
+  schedule:
+    - cron: '17 6 */2 * *'
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Datenbank anpingen
+        run: |
+          curl --fail --silent --show-error -X POST \
+            'https://byehpyqasqlnolxtnobi.supabase.co/rest/v1/rpc/ping' \
+            -H 'apikey: sb_publishable_sOVcorhKI9p9DjR9Lkp4Hw_y68vQRa8' \
+            -H 'Content-Type: application/json' \
+            -d '{}'
+      - name: Zeitplan aktiv halten (GitHub schaltet ihn sonst nach 60 Tagen ab)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keepalive.yml/enable"
