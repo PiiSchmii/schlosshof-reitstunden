@@ -251,7 +251,7 @@ const riderName = (id) => state.riders.find((r) => r.id === id)?.first_name || '
 const cards = () => state.cards || [];
 const cardOfBooking = (bookingId) => cards().find((c) => c.bookings.some((x) => x.id === bookingId));
 const cardBookingInfo = (bookingId) => cardOfBooking(bookingId)?.bookings.find((x) => x.id === bookingId);
-const usableCards = (typeId) => cards().filter((c) => c.lesson_type_id === typeId && c.summary.available > 0);
+const usableCards = (typeId) => cards().filter((c) => c.paid && c.lesson_type_id === typeId && c.summary.available > 0);
 
 // Frei gewordene Plätze (andere Familie hat abgesagt): einmal kurz Bescheid geben
 const FREED_KEY = 'schlosshof.freedSeen';
@@ -420,15 +420,16 @@ function bookingCard(b) {
   if (card) {
     rewards.push(h('p', null, h('span', { class: 'pill info' }, `Mit ${card.label} gebucht`)));
     if (b.is_future && ci.can_cancel) {
+      const early = new Date(ci.cancel_until) > new Date();
       actions = h('div', { class: 'stack', style: { gap: '6px' } },
         h('button', { class: 'danger small', type: 'button', onclick: (e) => cancelCard(b, card, ci, e.currentTarget) }, 'Absagen'),
-        h('p', { class: 'small' }, `Absagen geht bis ${fmt.when(ci.cancel_until)}.`));
-    } else if (b.is_future) {
-      actions = h('p', { class: 'small' }, 'Absagen ist nicht mehr möglich – diese Stunde zählt als verbraucht.');
+        h('p', { class: 'small' }, early
+          ? `Bis ${fmt.when(ci.cancel_until)} absagen: Die Stunde bleibt auf eurer Karte.`
+          : 'Kurzfristig: Die Stunde wird nur dann nicht abgezogen, wenn ein anderes Kind den Platz noch bucht.'));
     }
   }
   if (card) {
-    if (!b.is_future) status = { war_da: h('span', { class: 'pill free' }, 'War da'), war_nicht_da: h('span', { class: 'pill full' }, 'Nicht da gewesen') }[b.attendance] || null;
+    if (!b.is_future) status = { war_da: h('span', { class: 'pill free' }, 'Stattgefunden – abgehakt'), war_nicht_da: h('span', { class: 'pill info' }, 'Nicht stattgefunden – nicht abgezogen'), offen: h('span', { class: 'pill full' }, 'Kim hakt die Stunde noch ab') }[b.attendance] || null;
   } else if (b.is_future) {
     if (b.status === 'storno_angefragt') {
       status = h('span', { class: 'pill warn' }, 'Stornierung angefragt – Kim entscheidet');
@@ -479,8 +480,11 @@ async function cancel(b, btn) {
 }
 
 async function cancelCard(b, card, ci, btn) {
+  const early = new Date(ci.cancel_until) > new Date();
   const ok = await confirmDialog('Kartenstunde absagen',
-    `Stunde von ${b.rider_name} am ${fmt.when(b.starts_at)} absagen? Der Platz wird für andere frei. Bucht ihn jemand, bekommt ihr die Stunde auf eurer ${card.label} gutgeschrieben und könnt einen neuen Termin buchen. Bucht ihn niemand, zählt die Stunde als verbraucht.`,
+    early
+      ? `Stunde von ${b.rider_name} am ${fmt.when(b.starts_at)} absagen? Die Stunde bleibt auf eurer ${card.label} – ihr könnt dafür einen anderen Termin buchen.`
+      : `Die Stunde von ${b.rider_name} am ${fmt.when(b.starts_at)} ist kurzfristig. Der Platz wird für andere frei. Bucht ihn noch ein anderes Kind, wird bei euch nichts abgezogen. Bucht ihn niemand, wird die Stunde auf eurer Karte abgehakt.`,
     'Absagen', true);
   if (!ok) return;
   const res = await run(btn, () => rpc('family_cancel', { p_token: token, p_booking: b.id }), 'Abgesagt – der Platz ist jetzt für andere frei.');
@@ -505,7 +509,7 @@ function viewLoyalty() {
         h('div', { class: 'spread' },
           h('div', null, h('strong', null, p.label), h('p', { class: 'small' }, `${p.lessons} × ${p.type_label}`)),
           h('strong', { class: 'price' }, fmt.euro(p.price_euro))),
-        h('button', { class: 'primary block', type: 'button', onclick: () => buyCardFlow(p) }, `${p.label} kaufen`))),
+        h('button', { class: 'primary block', type: 'button', onclick: () => buyCardFlow(p) }, `${p.label} anfragen`))),
     ] : null,
     h('h2', { class: 'day-label' }, 'Stempelkarte'),
     h('p', { class: 'muted' }, 'Einen Stempel gibt es, wenn Kim nach der Stunde bestätigt, dass ihr da wart. Geschwister sammeln gemeinsam. Stunden von Reitstundenkarten zählen nicht.'),
@@ -513,9 +517,14 @@ function viewLoyalty() {
   ];
 }
 
-const CARD_LABEL = {
-  aktiv: 'gebucht', zurueck: 'abgesagt – gutgeschrieben', offen: 'abgesagt – wartet, ob jemand nachrückt', verfallen: 'abgesagt – niemand nachgerückt, verbraucht',
-};
+function cardLine(b) {
+  if (b.status === 'storniert') {
+    return { zurueck: 'abgesagt – nicht abgezogen', offen: 'kurzfristig abgesagt – wartet, ob ein anderes Kind den Platz bucht', verfallen: 'kurzfristig abgesagt, niemand nachgerückt – abgehakt' }[b.card_credit] || 'abgesagt';
+  }
+  if (b.is_future) return 'gebucht';
+  return { war_da: 'stattgefunden – abgehakt', war_nicht_da: 'nicht stattgefunden – nicht abgezogen' }[b.attendance] || 'Kim hakt noch ab';
+}
+
 function riderCardView(c) {
   const s = c.summary;
   const boxes = Array.from({ length: s.total }, (_, i) => h('div', {
@@ -524,69 +533,84 @@ function riderCardView(c) {
   return h('article', { class: 'card' },
     h('div', { class: 'spread' },
       h('div', null, h('h2', null, `${c.label} – ${riderName(c.rider_id)}`),
-        h('p', { class: 'small' }, `gekauft ${fmt.short(c.created_at)} · ${fmt.euro(c.price_euro)}`)),
-      c.paid ? h('span', { class: 'pill free' }, 'bezahlt') : h('span', { class: 'pill warn' }, 'Bitte bei Kim bezahlen')),
-    h('div', { class: 'stamps', role: 'img', 'aria-label': `${s.used} von ${s.total} Stunden verbraucht` }, boxes),
-    h('p', null, h('strong', null, `${s.used} von ${s.total} verbraucht`), ` · ${s.booked} gebucht${s.waiting ? ` · ${s.waiting} abgesagt (wartet)` : ''}`),
-    s.available ? h('div', { class: 'bonus' }, icon('gift'), `Ihr könnt noch ${s.available} Stunde(n) buchen: bei „Termine“ auf „Mit Karte buchen“ tippen.`) : null,
-    c.bookings.length ? h('ul', { class: 'plain small' }, c.bookings.map((b) => h('li', null,
-      `${fmt.when(b.starts_at)} – ${b.status === 'storniert' ? CARD_LABEL[b.card_credit] || 'abgesagt' : b.is_future ? 'gebucht' : 'verbraucht'}`))) : null,
+        h('p', { class: 'small' }, `${c.paid ? 'seit' : 'angefragt am'} ${fmt.short(c.created_at)} · ${fmt.euro(c.price_euro)}`)),
+      c.paid ? h('span', { class: 'pill free' }, 'bestätigt') : h('span', { class: 'pill warn' }, 'wartet auf Kim')),
+    c.paid ? [
+      h('div', { class: 'stamps', role: 'img', 'aria-label': `${s.used} von ${s.total} Stunden abgehakt` }, boxes),
+      h('p', null, h('strong', null, `${s.used} von ${s.total} abgehakt`), ` · ${s.booked} gebucht${s.waiting ? ` · ${s.waiting} kurzfristig abgesagt` : ''} · ${s.available} noch frei`),
+      s.available ? h('button', { class: 'primary block', type: 'button', onclick: () => bookWithCardFlow(c) }, `Termine buchen (noch ${s.available} frei)`) : null,
+      c.bookings.length ? h('ul', { class: 'plain small' }, c.bookings.map((b) => h('li', null, `${fmt.when(b.starts_at)} – ${cardLine(b)}`))) : null,
+    ] : [
+      h('p', { class: 'pay' }, 'Bitte ', h('strong', null, fmt.euro(c.price_euro)), ' bei Kim bezahlen. Sobald Kim die Karte bestätigt, könnt ihr hier die Termine buchen.'),
+      h('button', {
+        class: 'small ghost', type: 'button',
+        onclick: async (e) => {
+          if (!(await confirmDialog('Anfrage zurückziehen', `Anfrage für ${c.label} zurückziehen?`, 'Zurückziehen', true))) return;
+          const r = await run(e.currentTarget, () => rpc('family_withdraw_card', { p_token: token, p_card: c.id }), 'Anfrage zurückgezogen.');
+          if (r !== undefined) load();
+        },
+      }, 'Anfrage zurückziehen'),
+    ],
   );
 }
 
 async function buyCardFlow(p) {
   const riders = state.riders;
   const riderSel = h('select', null, riders.map((r) => h('option', { value: r.id }, r.first_name)));
-  const list = h('div', { class: 'stack' });
-  const counter = h('p', { class: 'pill info' });
-  let boxes = [];
-  const update = () => { counter.textContent = `${boxes.filter((b) => b.checked).length} von ${p.lessons} Terminen gewählt`; };
-  const draw = () => {
-    const rid = riderSel.value;
-    const slots = (state.slots || []).filter((s) => s.lesson_type_id === p.lesson_type_id && s.free > 0 && s.bookable && !(s.my_rider_ids || []).includes(rid));
-    boxes = slots.map((s) => h('input', { type: 'checkbox', value: s.id }));
-    boxes.forEach((b) => b.addEventListener('change', () => {
-      if (boxes.filter((x) => x.checked).length > p.lessons) { b.checked = false; toast(`Höchstens ${p.lessons} Termine.`); }
-      update();
-    }));
-    clear(list, slots.length >= p.lessons
-      ? slots.map((s, i) => h('label', { class: 'check' }, boxes[i], `${relDay(s.starts_at)}, ${fmt.range(s.starts_at, s.ends_at)} (${s.free} frei)`))
-      : h('p', { class: 'error' }, `Gerade sind nur ${slots.length} passende Termine frei – für diese Karte braucht ihr ${p.lessons}. Bitte später noch einmal schauen oder Kim fragen.`));
-    update();
-  };
-  riderSel.addEventListener('change', draw);
-  draw();
   const ok = await openDialog({
-    title: `${p.label} kaufen`,
+    title: `${p.label} anfragen`,
     body: h('div', { class: 'stack' },
       h('p', null, `${p.lessons} × ${p.type_label} für `, h('strong', null, fmt.euro(p.price_euro)), '.'),
       riders.length > 1 ? field('Für wen?', riderSel) : h('p', null, `Für ${riders[0]?.first_name || ''}`),
-      h('p', { class: 'small' }, `Wähle jetzt alle ${p.lessons} Termine aus – sie sind dann sofort fest für euch gebucht.`),
-      counter, list,
-      h('p', { class: 'small' }, `Bezahlt wird bei Kim. Absagen geht bis ${fmt.minutes(p.card_cancel_min)} vor Beginn: Bucht jemand anderes den Platz, bekommt ihr die Stunde gutgeschrieben, sonst zählt sie als verbraucht. Kartenstunden bekommen keine Stempel.`)),
+      h('p', { class: 'small' }, 'Kim bekommt eure Anfrage. Bezahlt wird bei Kim – sobald sie die Karte bestätigt, könnt ihr die Termine buchen.'),
+      h('p', { class: 'small' }, `Absagen: bis ${fmt.minutes(p.card_cancel_min)} vor Beginn wird nichts abgezogen. Später nur dann nicht, wenn ein anderes Kind den Platz noch bucht. Kartenstunden zählen nicht für die Stempelkarte.`)),
     actions: [
       { label: 'Abbrechen', class: 'ghost', value: false },
       {
-        label: 'Kostenpflichtig kaufen', class: 'primary',
+        label: 'Karte anfragen', class: 'primary',
+        onClick: async () => { await rpc('family_buy_card', { p_token: token, p_product: p.id, p_rider: riderSel.value }); return true; },
+      },
+    ],
+  });
+  if (ok === true) { await load(); toast('Anfrage an Kim geschickt.'); }
+}
+
+async function bookWithCardFlow(c) {
+  const max = c.summary.available;
+  const slots = (state.slots || []).filter((s) => s.lesson_type_id === c.lesson_type_id && s.free > 0 && s.bookable && !(s.my_rider_ids || []).includes(c.rider_id));
+  if (!slots.length) { toast('Gerade sind keine passenden Termine frei.'); return; }
+  const boxes = slots.map((s) => h('input', { type: 'checkbox', value: s.id }));
+  const counter = h('p', { class: 'pill info' });
+  const update = () => { counter.textContent = `${boxes.filter((b) => b.checked).length} von höchstens ${max} gewählt`; };
+  boxes.forEach((b) => b.addEventListener('change', () => {
+    if (boxes.filter((x) => x.checked).length > max) { b.checked = false; toast(`Auf der Karte sind noch ${max} Stunden frei.`); }
+    update();
+  }));
+  update();
+  let done = 0;
+  const ok = await openDialog({
+    title: `Termine buchen – ${riderName(c.rider_id)}`,
+    body: h('div', { class: 'stack' },
+      h('p', { class: 'small' }, `Mit eurer ${c.label}. Die Termine sind danach fest gebucht.`),
+      counter,
+      slots.map((s, i) => h('label', { class: 'check' }, boxes[i], `${relDay(s.starts_at)}, ${fmt.range(s.starts_at, s.ends_at)} (${s.free} frei)`))),
+    actions: [
+      { label: 'Abbrechen', class: 'ghost', value: false },
+      {
+        label: 'Buchen', class: 'primary',
         onClick: async () => {
-          const ids = boxes.filter((b) => b.checked).map((b) => b.value);
-          if (ids.length !== p.lessons) throw new Error(`Bitte genau ${p.lessons} Termine wählen (gewählt: ${ids.length}).`);
-          await rpc('family_buy_card', { p_token: token, p_product: p.id, p_rider: riderSel.value, p_slots: ids });
+          const ids = boxes.filter((b) => b.checked && !b.disabled).map((b) => b.value);
+          if (!ids.length) throw new Error('Bitte mindestens einen Termin wählen.');
+          for (const id of ids) {
+            await rpc('family_book_card', { p_token: token, p_card: c.id, p_slot: id });
+            boxes.find((b) => b.value === id).disabled = true; done++;
+          }
           return true;
         },
       },
     ],
   });
-  if (ok === true) {
-    await load();
-    openDialog({
-      title: 'Karte gekauft!',
-      body: h('div', { class: 'stack' },
-        h('p', null, `Alle ${p.lessons} Termine sind gebucht. Ihr seht sie unter „Meine Stunden“.`),
-        h('p', { class: 'pay' }, 'Bitte ', h('strong', null, fmt.euro(p.price_euro)), ' bei Kim bezahlen.')),
-      actions: [{ label: 'Super', class: 'primary' }],
-    });
-  }
+  if (ok === true || done) { await load(); toast(done === 1 ? 'Termin gebucht.' : `${done} Termine gebucht.`); }
 }
 
 function loyaltyCard(c) {

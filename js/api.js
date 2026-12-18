@@ -11,6 +11,7 @@ const MESSAGES = {
   KARTE_NICHT_GEFUNDEN: 'Diese Karte gibt es nicht (mehr).',
   KARTE_FALSCHER_TYP: 'Diese Karte gilt nicht für diese Stundenart.',
   KARTE_ABSAGE_ZU_SPAET: 'Absagen ist für diese Stunde nicht mehr möglich – sie zählt als verbraucht.',
+  KARTE_NICHT_BESTAETIGT: 'Kim hat diese Karte noch nicht bestätigt. Danach könnt ihr Termine buchen.',
   KARTE_TERMINE_ANZAHL: 'Bitte genau so viele Termine wählen, wie die Karte Stunden hat.',
   KARTE_KEIN_GUTHABEN: 'Auf dieser Karte ist keine Stunde mehr frei.',
   ZU_VIELE_OFFENE_KARTEN: 'Es sind schon mehrere Karten noch nicht bezahlt. Bitte zuerst mit Kim klären.',

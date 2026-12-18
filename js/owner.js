@@ -98,27 +98,32 @@ const unpaidCards = () => state.cardInfo.cards.filter((c) => !c.paid_at);
 const leadText = (min) => (min <= 0 ? 'bis Beginn' : `bis ${fmt.minutes(min)} vorher`);
 const cardStatus = (c) => {
   const s = c.summary;
-  return `${s.used} verbraucht · ${s.booked} gebucht${s.waiting ? ` · ${s.waiting} abgesagt (wartet auf Nachrücker)` : ''}${s.available ? ` · ${s.available} frei` : ''} – von ${s.total}`;
+  return `${s.used} abgehakt · ${s.booked} gebucht${s.waiting ? ` · ${s.waiting} kurzfristig abgesagt (wartet auf Nachrücker)` : ''}${s.available ? ` · ${s.available} noch frei` : ''} – von ${s.total}`;
 };
 
 function unpaidCardCard(c) {
   return h('article', { class: 'card compact' },
     h('div', { class: 'spread' },
       h('div', null, h('strong', null, `${c.rider_name} (${c.family_name})`),
-        h('p', { class: 'small' }, `${c.label} · gekauft ${fmt.when(c.created_at)}`)),
+        h('p', { class: 'small' }, `möchte ${c.label} · angefragt ${fmt.when(c.created_at)}`)),
       h('strong', { class: 'price' }, fmt.euro(c.price_euro))),
-    h('p', { class: 'small' }, 'Die Termine sind schon fest gebucht. Bitte abhaken, sobald bezahlt ist.'),
+    h('p', { class: 'small' }, 'Erst nach deiner Bestätigung kann die Familie Termine mit der Karte buchen.'),
     h('div', { class: 'row' },
-      h('button', { class: 'primary small', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_mark_card_paid', { p_token: token, p_card: c.id, p_paid: true }), 'Als bezahlt abgehakt.') }, 'Bezahlt'),
+      h('button', { class: 'primary small', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_mark_card_paid', { p_token: token, p_card: c.id, p_paid: true }), 'Karte bestätigt – die Familie kann jetzt buchen.') }, 'Bezahlt – bestätigen'),
       h('button', {
         class: 'danger small', type: 'button',
         onclick: async (e) => {
-          if (await confirmDialog('Karte stornieren', `${c.label} von ${c.rider_name} stornieren? Alle kommenden Termine dieser Karte werden frei.`, 'Karte stornieren', true)) {
-            act(e.currentTarget, () => rpc('owner_cancel_card', { p_token: token, p_card: c.id }), 'Karte storniert.');
+          if (await confirmDialog('Kartenanfrage ablehnen', `Anfrage von ${c.rider_name} (${c.label}) ablehnen?`, 'Ablehnen', true)) {
+            act(e.currentTarget, () => rpc('owner_cancel_card', { p_token: token, p_card: c.id }), 'Anfrage abgelehnt.');
           }
         },
-      }, 'Nicht bezahlt – Karte stornieren')));
+      }, 'Ablehnen')));
 }
+
+// Bei Kartenstunden heißen die Teilnahme-Knöpfe anders: abhaken oder nicht abziehen (Ersatz)
+const attLabels = (bookingId) => (state.cardByBooking.get(bookingId)
+  ? { yes: 'Hat stattgefunden – abhaken', no: 'Nicht stattgefunden – nicht abziehen' }
+  : { yes: 'War da', no: 'War nicht da' });
 
 function adjustCardDialog(c) {
   const auto = c.summary.used - c.used_adjust;
@@ -128,7 +133,7 @@ function adjustCardDialog(c) {
     body: h('div', { class: 'stack' },
       h('p', null, cardStatus(c)),
       field('Verbrauchte Stunden', sel),
-      h('p', { class: 'small' }, `Automatisch gezählt: ${auto} (begonnene Stunden und abgesagte Stunden, die niemand übernommen hat). Hier kannst du die Zahl von Hand ändern.`)),
+      h('p', { class: 'small' }, `Automatisch gezählt: ${auto} (Stunden, die du als „stattgefunden“ abgehakt hast, und kurzfristig abgesagte Stunden, die niemand übernommen hat). Hier kannst du die Zahl von Hand ändern.`)),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       { label: 'Speichern', class: 'primary', onClick: async () => { await rpc('owner_adjust_card', { p_token: token, p_card: c.id, p_used_adjust: Number(sel.value) - auto }); toast('Gespeichert.'); load(); } },
@@ -177,7 +182,7 @@ function viewTasks() {
   const sections = [];
 
   if (state.pending.length) sections.push(section('Neue Anmeldungen', state.pending.map(pendingCard)));
-  if (unpaidCards().length) sections.push(section('Karten: Zahlung offen', unpaidCards().map(unpaidCardCard)));
+  if (unpaidCards().length) sections.push(section('Kartenanfragen bestätigen', unpaidCards().map(unpaidCardCard)));
 
   if (t.last_minute_questions.length) sections.push(section('Platz frei geworden', t.last_minute_questions.map((q) => h('article', { class: 'card highlight' },
     h('h3', null, `${q.type_label} · ${relDay(q.starts_at)}, ${fmt.time(q.starts_at)} Uhr`),
@@ -199,10 +204,10 @@ function viewTasks() {
   if (myTurnRequests.length) sections.push(section('Terminwünsche', myTurnRequests.map(requestCard)));
 
   if (t.attendance.length) sections.push(section('Teilnahme bestätigen', t.attendance.map((a) => h('article', { class: 'card compact' },
-    h('p', null, h('strong', null, a.rider_name), ` (${a.family_name}) – war bei ${a.type_label}, ${fmt.when(a.starts_at)} dabei?`),
+    h('p', null, h('strong', null, a.rider_name), ` (${a.family_name}) – ${state.cardByBooking.get(a.booking_id) ? `${state.cardByBooking.get(a.booking_id).label}: ` : 'war bei '}${a.type_label}, ${fmt.when(a.starts_at)}${state.cardByBooking.get(a.booking_id) ? '' : ' dabei?'}`),
     h('div', { class: 'row' },
-      h('button', { class: 'primary small', type: 'button', onclick: (e) => setAttendance(a.booking_id, 'war_da', e.currentTarget) }, 'War da'),
-      h('button', { class: 'small', type: 'button', onclick: (e) => setAttendance(a.booking_id, 'war_nicht_da', e.currentTarget) }, 'War nicht da')),
+      h('button', { class: 'primary small', type: 'button', onclick: (e) => setAttendance(a.booking_id, 'war_da', e.currentTarget) }, attLabels(a.booking_id).yes),
+      h('button', { class: 'small', type: 'button', onclick: (e) => setAttendance(a.booking_id, 'war_nicht_da', e.currentTarget) }, attLabels(a.booking_id).no)),
   ))));
 
   if (t.redemptions.length) sections.push(section('Belohnungen einlösen', t.redemptions.map((r) => h('article', { class: 'card compact' },
@@ -427,7 +432,7 @@ function ownerSlotCard(s) {
 function bookingRow(s, b, started) {
   const card = state.cardByBooking.get(b.id);
   const rewards = [
-    card ? h('span', { class: card.paid_at ? 'pill info' : 'pill danger' }, `${card.label}${card.paid_at ? '' : ' · nicht bezahlt'}`) : null,
+    card ? h('span', { class: 'pill info' }, card.label) : null,
     b.redeem_program_id ? h('span', { class: 'pill warn' }, b.loyalty_redeemed_at ? 'Stempelkarte eingelöst' : 'Stempelkarte einlösen') : null,
     b.last_minute_offer_id ? h('span', { class: 'pill warn' }, b.last_minute_redeemed_at ? 'Nachrücker-Bonus eingelöst' : 'Nachrücker-Bonus einlösen') : null,
     b.status === 'storno_angefragt' ? h('span', { class: 'pill danger' }, 'Storno angefragt') : null,
@@ -436,8 +441,8 @@ function bookingRow(s, b, started) {
   let controls;
   if (started) {
     controls = h('div', { class: 'row' },
-      h('button', { class: b.attendance === 'war_da' ? 'small done' : 'small', type: 'button', 'aria-pressed': String(b.attendance === 'war_da'), onclick: (e) => setAttendance(b.id, 'war_da', e.currentTarget) }, 'War da'),
-      h('button', { class: b.attendance === 'war_nicht_da' ? 'small done' : 'small', type: 'button', 'aria-pressed': String(b.attendance === 'war_nicht_da'), onclick: (e) => setAttendance(b.id, 'war_nicht_da', e.currentTarget) }, 'War nicht da'),
+      h('button', { class: b.attendance === 'war_da' ? 'small done' : 'small', type: 'button', 'aria-pressed': String(b.attendance === 'war_da'), onclick: (e) => setAttendance(b.id, 'war_da', e.currentTarget) }, attLabels(b.id).yes),
+      h('button', { class: b.attendance === 'war_nicht_da' ? 'small done' : 'small', type: 'button', 'aria-pressed': String(b.attendance === 'war_nicht_da'), onclick: (e) => setAttendance(b.id, 'war_nicht_da', e.currentTarget) }, attLabels(b.id).no),
       b.attendance !== 'offen' ? h('button', { class: 'small ghost', type: 'button', onclick: (e) => setAttendance(b.id, 'offen', e.currentTarget) }, 'Rückgängig') : null);
   } else {
     controls = h('div', { class: 'row' }, h('button', {
@@ -617,7 +622,7 @@ function familyCard(f) {
     stamps.length ? h('p', { class: 'small' }, `Stempel: ${stamps.join(' · ')}`) : null,
     state.cardInfo.cards.filter((c) => c.family_id === f.id).map((c) => h('div', { class: 'person' },
       h('div', { class: 'spread' },
-        h('span', null, h('strong', null, `${c.rider_name}: ${c.label}`), c.paid_at ? ' · bezahlt' : ' · ', c.paid_at ? null : h('span', { class: 'pill danger' }, 'nicht bezahlt')),
+        h('span', null, h('strong', null, `${c.rider_name}: ${c.label}`), c.paid_at ? ' · bestätigt' : ' · ', c.paid_at ? null : h('span', { class: 'pill warn' }, 'wartet auf Bestätigung')),
         h('button', { class: 'small ghost', type: 'button', onclick: () => adjustCardDialog(c) }, 'Korrigieren')),
       h('p', { class: 'small' }, cardStatus(c)))),
     h('div', { class: 'row' },
@@ -731,7 +736,7 @@ function viewSettings() {
       state.lesson_types.map((t) => h('article', { class: t.active ? 'card compact' : 'card compact cancelled' },
         h('div', { class: 'spread' },
           h('div', null, h('strong', null, t.label), h('p', { class: 'small' }, `${fmt.minutes(t.default_duration_min)} · ${t.default_capacity} ${t.default_capacity === 1 ? 'Platz' : 'Plätze'} · ${fmt.euro(t.default_price_euro)}${t.active ? '' : ' · ausgeblendet'}`),
-            ruleOf(t.id) ? h('p', { class: 'small' }, `Buchen ${leadText(ruleOf(t.id).book_until_min)} · Kartenstunde absagen ${leadText(ruleOf(t.id).card_cancel_min)}`) : null),
+            ruleOf(t.id) ? h('p', { class: 'small' }, `Buchen ${leadText(ruleOf(t.id).book_until_min)} · Kartenstunde ohne Abzug absagen ${leadText(ruleOf(t.id).card_cancel_min)}`) : null),
           h('button', { class: 'small ghost', type: 'button', onclick: () => typeDialog(t) }, 'Bearbeiten')))),
       h('button', { type: 'button', onclick: () => typeDialog() }, 'Stundentyp anlegen'),
     ]),
@@ -798,7 +803,7 @@ function cardProductDialog(p) {
     body: h('div', { class: 'form-grid' }, field('Bezeichnung', label), field('Gilt für', type),
       h('div', { class: 'two' }, field('Anzahl Stunden', lessons), field('Preis in €', price)),
       h('label', { class: 'check' }, active, 'Familien können diese Karte kaufen'),
-      h('p', { class: 'small' }, 'Beim Kauf bucht die Familie gleich alle Termine fest. Kartenstunden bekommen keine Stempel. Änderungen gelten nur für neu gekaufte Karten.')),
+      h('p', { class: 'small' }, 'Die Familie fragt die Karte in der App an. Sobald du sie als bezahlt bestätigst, kann sie Termine damit buchen. Kartenstunden bekommen keine Stempel der Stempelkarte. Änderungen gelten nur für neue Karten.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {
@@ -828,9 +833,9 @@ function typeDialog(t) {
     body: h('div', { class: 'form-grid' }, field('Bezeichnung', label),
       h('div', { class: 'two' }, field('Dauer (Min.)', dur), field('Standardpreis in €', price)),
       field('Plätze (Standard)', cap),
-      h('div', { class: 'two' }, field('Buchen möglich bis', bookUntil), field('Kartenstunde absagen bis', cardCancel)),
+      h('div', { class: 'two' }, field('Buchen möglich bis', bookUntil), field('Kartenstunde ohne Abzug absagen bis', cardCancel)),
       h('label', { class: 'check' }, active, 'Aktiv'),
-      h('p', { class: 'small' }, 'Preisänderungen gelten für alle Termine ohne eigenen Preis. Wer eine Kartenstunde später absagt, hat sie verbraucht.')),
+      h('p', { class: 'small' }, 'Preisänderungen gelten für alle Termine ohne eigenen Preis. Sagt jemand eine Kartenstunde später ab, wird sie nur dann nicht abgezogen, wenn ein anderes Kind den Platz bucht.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {
