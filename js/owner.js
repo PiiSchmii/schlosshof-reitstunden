@@ -22,7 +22,8 @@ function mondayOf(d) {
   const wd = (x.getDay() + 6) % 7; x.setDate(x.getDate() - wd); return x;
 }
 const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
-const familyLink = () => `${location.origin}${location.pathname.replace(/index\.html$/, '')}`;
+// Link zur Familien-App (Hauptordner), egal ob die Verwaltung unter …/verwaltung/ läuft
+const familyLink = () => new URL('../', import.meta.url).href;
 
 export function startOwner(el) {
   root = el;
@@ -1205,7 +1206,7 @@ function pushControls() {
     if (perm !== 'granted') throw new Error('Ohne deine Erlaubnis kann die App keine Benachrichtigungen zeigen.');
     const cfg = await rpc('owner_push_config', { p_token: token });
     if (!cfg || !cfg.public_key) throw new Error('Der Benachrichtigungs-Dienst ist noch nicht bereit.');
-    const reg = (await registration()) || await navigator.serviceWorker.register('sw.js');
+    const reg = (await registration()) || await navigator.serviceWorker.register(new URL('../sw.js', import.meta.url).href, { scope: new URL('../', import.meta.url).pathname });
     await navigator.serviceWorker.ready;
     const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(cfg.public_key) });
     const j = sub.toJSON();
