@@ -1,9 +1,11 @@
 // Service Worker: speichert nur die App-Dateien (Offline-Hülle). Daten aus der Datenbank werden NIE gespeichert.
-const VERSION = 'v4';
+const VERSION = 'v5';
 const SHELL = [
-  './', 'index.html', 'verwaltung.html', 'styles.css', 'config.js', 'manifest.webmanifest', 'manifest-verwaltung.webmanifest',
+  './', 'index.html', 'styles.css', 'config.js', 'manifest.webmanifest',
+  'verwaltung/', 'verwaltung/manifest.webmanifest',
   'js/main.js', 'js/api.js', 'js/ui.js', 'js/family.js', 'js/owner.js',
   'assets/logo.png', 'assets/koppel.jpg', 'assets/icon-192.png', 'assets/icon-512.png',
+  'assets/verwaltung-icon-192.png', 'assets/verwaltung-icon-512.png',
 ];
 
 self.addEventListener('install', (e) => {
@@ -24,7 +26,7 @@ self.addEventListener('fetch', (e) => {
       const copy = res.clone();
       caches.open(VERSION).then((c) => c.put(e.request, copy));
       return res;
-    }).catch(() => caches.match(e.request).then((r) => r || caches.match('index.html'))),
+    }).catch(() => caches.match(e.request).then((r) => r || caches.match(url.pathname.includes('/verwaltung') ? 'verwaltung/' : 'index.html'))),
   );
 });
 
@@ -34,18 +36,18 @@ self.addEventListener('push', (e) => {
   try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'Schlosshof', body: e.data ? e.data.text() : '' }; }
   e.waitUntil(self.registration.showNotification(d.title || 'Schlosshof Reitstunden', {
     body: d.body || '',
-    icon: 'assets/icon-192.png',
+    icon: 'assets/verwaltung-icon-192.png',
     badge: 'assets/icon-192.png',
-    data: { url: './verwaltung.html' },
+    data: { url: './verwaltung/' },
   }));
 });
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const target = new URL('./verwaltung.html', self.registration.scope).href;
+  const target = new URL('./verwaltung/', self.registration.scope).href;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
     for (const c of list) {
-      if (c.url.includes('verwaltung.html') && 'focus' in c) return c.focus();
+      if (c.url.includes('/verwaltung/') && 'focus' in c) return c.focus();
     }
     return self.clients.openWindow(target);
   }));
