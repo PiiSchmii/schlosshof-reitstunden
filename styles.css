@@ -164,6 +164,12 @@ legend { font-weight: 700; padding: 0 6px; }
 .segmented { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0; border: 1.5px solid var(--petrol); border-radius: 12px; overflow: hidden; }
 .segmented button { border: 0; border-radius: 0; min-height: 44px; }
 .segmented button[aria-pressed="true"] { background: var(--petrol); color: #fff; }
+.segmented button { white-space: normal; line-height: 1.2; padding: 6px 8px; }
+.segmented.wrap { grid-auto-flow: row; grid-auto-columns: auto; }
+.segmented.wrap button + button { border-top: 1px solid var(--petrol); }
+.cat-link { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.cat-link > span:first-child { display: grid; gap: 2px; }
+.cat-link > span:last-child { font-size: 1.6rem; color: var(--petrol); }
 
 /* ---------- Login ---------- */
 .login {
@@ -245,3 +251,4 @@ dialog .dlg-actions { display: flex; gap: 10px; justify-content: flex-end; flex-
 
 ul.plain { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
 button.block { white-space: normal; }
+.series-preview { white-space: normal; font-size: .95rem; }
