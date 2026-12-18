@@ -1,7 +1,7 @@
 // Service Worker: speichert nur die App-Dateien (Offline-Hülle). Daten aus der Datenbank werden NIE gespeichert.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const SHELL = [
-  './', 'index.html', 'styles.css', 'config.js', 'manifest.webmanifest',
+  './', 'index.html', 'verwaltung.html', 'styles.css', 'config.js', 'manifest.webmanifest', 'manifest-verwaltung.webmanifest',
   'js/main.js', 'js/api.js', 'js/ui.js', 'js/family.js', 'js/owner.js',
   'assets/logo.png', 'assets/koppel.jpg', 'assets/icon-192.png', 'assets/icon-512.png',
 ];
@@ -36,16 +36,16 @@ self.addEventListener('push', (e) => {
     body: d.body || '',
     icon: 'assets/icon-192.png',
     badge: 'assets/icon-192.png',
-    data: { url: './#owner' },
+    data: { url: './verwaltung.html' },
   }));
 });
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const target = new URL('./#owner', self.registration.scope).href;
+  const target = new URL('./verwaltung.html', self.registration.scope).href;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
     for (const c of list) {
-      if (c.url.includes('#owner') && 'focus' in c) return c.focus();
+      if (c.url.includes('verwaltung.html') && 'focus' in c) return c.focus();
     }
     return self.clients.openWindow(target);
   }));
