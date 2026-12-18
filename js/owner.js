@@ -532,8 +532,6 @@ function familyCard(f) {
   return h('article', { class: f.active ? 'card' : 'card cancelled' },
     h('div', { class: 'spread' }, h('h2', null, f.display_name), f.active ? null : h('span', { class: 'pill full' }, 'Deaktiviert'),
       state.pending.some((p) => p.id === f.id) ? h('span', { class: 'pill' }, 'Wartet auf Freigabe') : null),
-    h('div', { class: 'row' }, h('span', { class: 'code', 'aria-label': `Code ${f.code.split('').join(' ')}` }, f.code),
-      h('button', { class: 'small', type: 'button', onclick: () => copy(shareText(f), 'Text kopiert – jetzt z. B. in WhatsApp einfügen.') }, 'Text zum Weiterschicken kopieren')),
     h('div', { class: 'people' },
       f.riders.length ? f.riders.map((r) => h('div', { class: 'person' }, h('div', { class: 'spread' },
         h('span', null, h('strong', null, r.first_name), r.birth_year ? ` · Jg. ${r.birth_year} (${r.age} J.)` : '', r.active ? '' : ' · inaktiv'),
@@ -542,7 +540,8 @@ function familyCard(f) {
     stamps.length ? h('p', { class: 'small' }, `Stempel: ${stamps.join(' · ')}`) : null,
     h('div', { class: 'row' },
       h('button', { class: 'small primary', type: 'button', onclick: () => riderDialog(f) }, 'Kind hinzufügen'),
-      h('button', { class: 'small', type: 'button', onclick: () => editFamilyDialog(f) }, 'Bearbeiten')),
+      h('button', { class: 'small', type: 'button', onclick: () => editFamilyDialog(f) }, 'Bearbeiten'),
+      h('button', { class: 'small ghost', type: 'button', onclick: () => accessDialog(f) }, 'Zugang erneut schicken')),
   );
 }
 
@@ -572,14 +571,27 @@ function newFamilyDialog() {
   });
 }
 
-function showCode(f) {
+function showCode(f) { accessDialog(f, 'Familie angelegt'); }
+
+// Code nur auf Nachfrage zeigen: zum erneuten Schicken (vergessen, neues Handy) oder neu erzeugen
+function accessDialog(f, title = 'Zugang erneut schicken') {
   openDialog({
-    title: 'Familie angelegt',
-    body: h('div', { class: 'stack' }, h('p', null, `Zugangscode für ${f.display_name}:`), h('p', null, h('span', { class: 'code' }, f.code)),
-      h('p', { class: 'small' }, 'Schick der Familie den Link zusammen mit dem Code, z. B. per WhatsApp.')),
+    title,
+    body: h('div', { class: 'stack' },
+      h('p', null, `Zugangscode für ${f.display_name}:`),
+      h('p', null, h('span', { class: 'code', 'aria-label': `Code ${f.code.split('').join(' ')}` }, f.code)),
+      h('p', { class: 'small' }, 'Kopiere den Text mit Link und Code und schick ihn der Familie, z. B. per WhatsApp. Zum Anmelden braucht sie den Vornamen eines Kindes oder den Familiennamen plus diesen Code.'),
+      h('div', { class: 'row' }, h('button', {
+        class: 'small danger', type: 'button',
+        onclick: async (e) => {
+          if (!(await confirmDialog('Neuen Code erstellen', 'Nur nötig, wenn der Code in falsche Hände geraten ist. Der alte Code funktioniert danach nicht mehr, und die Familie wird auf allen Geräten abgemeldet.', 'Neuen Code erstellen', true))) return;
+          const code = await run(e.currentTarget, () => rpc('owner_new_family_code', { p_token: token, p_family: f.id }));
+          if (code) { document.querySelector('dialog[open]')?.close(); await load(); accessDialog(state.families.find((x) => x.id === f.id), 'Neuer Code erstellt'); }
+        },
+      }, 'Neuen Code erstellen'))),
     actions: [
       { label: 'Schließen', class: 'ghost' },
-      { label: 'Text zum Weiterschicken kopieren', class: 'primary', onClick: () => copy(shareText(f), 'Text kopiert.') },
+      { label: 'Text kopieren', class: 'primary', onClick: async () => { await copy(shareText(f), 'Text kopiert – jetzt z. B. in WhatsApp einfügen.'); return false; } },
     ],
   });
 }
@@ -614,14 +626,6 @@ function editFamilyDialog(f) {
     body: h('div', { class: 'form-grid' }, field('Familienname', name),
       h('label', { class: 'check' }, active, 'Aktiv (kann sich anmelden)'),
       h('div', { class: 'row' },
-        h('button', {
-          class: 'small', type: 'button',
-          onclick: async (e) => {
-            if (!(await confirmDialog('Neuen Code erzeugen', 'Der alte Code funktioniert danach nicht mehr, und die Familie wird auf allen Geräten abgemeldet.', 'Neuen Code erzeugen'))) return;
-            const code = await run(e.currentTarget, () => rpc('owner_new_family_code', { p_token: token, p_family: f.id }));
-            if (code) { document.querySelector('dialog[open]')?.close(); await load(); showCode(state.families.find((x) => x.id === f.id)); }
-          },
-        }, 'Neuen Code erzeugen'),
         h('button', {
           class: 'small danger', type: 'button',
           onclick: async (e) => {
