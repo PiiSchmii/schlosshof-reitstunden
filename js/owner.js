@@ -9,6 +9,8 @@ let root;
 let token = null;
 let state = null;
 let tab = 'aufgaben';
+let taskView = 'offen';
+let settingsCat = null;
 let weekStart = mondayOf(new Date());
 let loading = false;
 let openSlots = new Set();
@@ -40,13 +42,15 @@ async function load() {
   if (loading) return;
   loading = true;
   try {
-    const [s, pending, prices, cards] = await Promise.all([
+    const [s, pending, prices, cards, done] = await Promise.all([
       rpc('owner_state', { p_token: token, p_from: weekStart.toISOString(), p_to: addDays(weekStart, 7).toISOString() }),
       rpc('owner_pending_families', { p_token: token }),
       rpc('owner_price_info', { p_token: token }),
       rpc('owner_cards_state', { p_token: token }),
+      rpc('owner_done_tasks', { p_token: token }),
     ]);
     state = s;
+    state.done = done || [];
     state.pending = pending || [];
     state.cardInfo = cards || { type_rules: [], products: [], cards: [] };
     state.cardByBooking = new Map();
@@ -227,7 +231,84 @@ function viewTasks() {
     h('p', { class: 'small' }, `Dein Vorschlag: ${last(r.proposals).options.map(fmt.when).join(' / ')}`),
   ))));
 
-  return [h('h1', null, 'Aufgaben'), sections.length ? sections : empty('Alles erledigt. Schön!')];
+  return [h('h1', null, 'Aufgaben'), taskSwitch(),
+    taskView === 'erledigt' ? viewDone() : (sections.length ? sections : empty('Alles erledigt. Schön!'))];
+}
+
+function taskSwitch() {
+  const b = (id, label) => h('button', {
+    type: 'button', 'aria-pressed': String(taskView === id),
+    onclick: () => { taskView = id; render(); window.scrollTo(0, 0); },
+  }, label);
+  return h('div', { class: 'segmented', role: 'group', 'aria-label': 'Aufgaben anzeigen' },
+    b('offen', `Zu erledigen${taskCount() ? ` (${taskCount()})` : ''}`), b('erledigt', `Erledigt (${state.done.length})`));
+}
+
+// ---------------------------------------------------------------- Erledigte Aufgaben (7 Tage)
+const DONE_KIND = {
+  teilnahme: 'Teilnahme', storno: 'Storno-Anfrage', karte: 'Kartenanfrage', treue: 'Stempelkarte eingelöst',
+  bonus: 'Nachrücker-Bonus eingelöst', nachruecker: 'Platz frei geworden', anmeldung: 'Neue Anmeldung',
+};
+function doneResult(d) {
+  const card = d.info === 'karte';
+  const map = {
+    teilnahme: { war_da: card ? 'Hat stattgefunden – abgehakt' : 'War da', war_nicht_da: card ? 'Nicht stattgefunden – nicht abgezogen' : 'War nicht da' },
+    storno: { bestaetigt: 'Stornierung bestätigt', abgelehnt: 'Stornierung abgelehnt' },
+    karte: { bestaetigt: 'Bezahlt – bestätigt', abgelehnt: 'Abgelehnt' },
+    treue: { eingeloest: 'Eingelöst' }, bonus: { eingeloest: 'Eingelöst' },
+    nachruecker: { ja: `Aktion angeboten${d.info ? `: ${d.info}` : ''}`, nein: 'Keine Aktion' },
+    anmeldung: { freigegeben: 'Freigegeben' },
+  };
+  return (map[d.kind] || {})[d.result] || d.result;
+}
+const daysLeft = (d) => Math.max(1, 7 - Math.floor((Date.now() - new Date(d.done_at)) / 86400000));
+
+function viewDone() {
+  if (!state.done.length) return empty('In den letzten 7 Tagen wurde nichts erledigt.');
+  return [
+    h('p', { class: 'small muted' }, 'Erledigte Aufgaben bleiben 7 Tage hier. So lange kannst du sie noch ändern oder wieder öffnen – danach verschwinden sie.'),
+    groupByDay(state.done, (d) => d.done_at).map((g) => h('section', { class: 'stack' },
+      h('h2', { class: 'day-label' }, relDay(g.date)), g.items.map(doneCard))),
+  ];
+}
+
+function reopen(d, btn, okText) {
+  return act(btn, () => rpc('owner_reopen_task', { p_token: token, p_kind: d.kind, p_ref: d.ref_id }), okText);
+}
+
+function doneCard(d) {
+  let controls = null;
+  if (d.kind === 'teilnahme' && d.can_reopen) {
+    const other = d.result === 'war_da' ? 'war_nicht_da' : 'war_da';
+    const lab = d.info === 'karte'
+      ? { war_da: 'Doch stattgefunden – abhaken', war_nicht_da: 'Doch nicht stattgefunden' }
+      : { war_da: 'Doch da gewesen', war_nicht_da: 'Doch nicht da gewesen' };
+    controls = h('div', { class: 'row' },
+      h('button', { class: 'small', type: 'button', onclick: (e) => setAttendance(d.ref_id, other, e.currentTarget) }, lab[other]),
+      h('button', { class: 'small ghost', type: 'button', onclick: (e) => reopen(d, e.currentTarget, 'Wieder bei „Zu erledigen“.') }, 'Wieder öffnen'));
+  } else if (d.can_reopen) {
+    const label = {
+      storno: 'Doch noch einmal entscheiden', karte: d.result === 'bestaetigt' ? 'Bestätigung zurücknehmen' : 'Doch noch einmal entscheiden',
+      treue: 'Doch nicht eingelöst', bonus: 'Doch nicht eingelöst', nachruecker: 'Doch noch einmal entscheiden',
+    }[d.kind] || 'Wieder öffnen';
+    controls = h('div', { class: 'row' },
+      h('button', { class: 'small ghost', type: 'button', onclick: (e) => reopen(d, e.currentTarget, 'Wieder bei „Zu erledigen“.') }, label));
+  } else {
+    const why = {
+      anmeldung: 'Ändern unter „Familien“.',
+      storno: d.result === 'bestaetigt' ? 'Rückgängig: das Kind im Kalender wieder eintragen.' : 'Der Termin ist vorbei.',
+      karte: 'Mit der Karte sind schon Termine gebucht – ändern unter „Familien“ → Korrigieren.',
+      nachruecker: 'Der Platz ist schon vergeben oder der Buchungsschluss vorbei.',
+    }[d.kind];
+    controls = why ? h('p', { class: 'small muted' }, why) : null;
+  }
+  return h('article', { class: 'card compact' },
+    h('div', { class: 'spread' },
+      h('span', { class: 'small muted' }, `${DONE_KIND[d.kind] || d.kind} · ${fmt.time(d.done_at)} Uhr`),
+      h('span', { class: 'small muted' }, `noch ${daysLeft(d)} ${daysLeft(d) === 1 ? 'Tag' : 'Tage'}`)),
+    h('p', null, h('strong', null, d.title)),
+    h('p', null, h('span', { class: 'pill free' }, doneResult(d))),
+    controls);
 }
 
 const section = (title, children) => h('section', { class: 'stack' }, h('h2', { class: 'day-label' }, title), children);
@@ -381,7 +462,7 @@ function viewCalendar() {
     nav,
     h('div', { class: 'row' },
       h('button', { class: 'primary', type: 'button', onclick: () => slotDialog() }, 'Termin anlegen'),
-      h('button', { type: 'button', onclick: () => seriesDialog() }, 'Serie anlegen')),
+      h('button', { type: 'button', onclick: () => seriesDialog() }, 'Wiederkehrend anlegen')),
     slots.length ? groupByDay(slots, (s) => s.starts_at).map((g) => h('section', { class: 'stack' },
       h('h2', { class: 'day-label' }, relDay(g.date)), g.items.map(ownerSlotCard)))
       : empty('In dieser Woche sind keine Termine eingetragen.'),
@@ -525,39 +606,119 @@ function slotDialog(s) {
   });
 }
 
-function seriesDialog() {
-  const first = state.lesson_types.find((t) => t.active);
+// ---------------------------------------------------------------- Wiederkehrende Termine
+const WD_ADJ = ['montags', 'dienstags', 'mittwochs', 'donnerstags', 'freitags', 'samstags', 'sonntags'];
+const ordinal = (n) => (n === -1 ? 'letzten' : `${n}.`);
+const joinUnd = (arr) => (arr.length < 2 ? arr.join('') : `${arr.slice(0, -1).join(', ')} und ${arr[arr.length - 1]}`);
+
+function seriesText(s) {
+  const wd = WEEKDAYS[s.weekday - 1];
+  const time = `${String(s.start_time).slice(0, 5)} Uhr`;
+  if (s.pattern === 'monatlich') {
+    const weeks = [...(s.month_weeks || [])].sort((a, b) => (a === -1 ? 9 : a) - (b === -1 ? 9 : b));
+    return `Jeden ${joinUnd(weeks.map(ordinal))} ${wd} im Monat, ${time}`;
+  }
+  if (s.pattern === 'monatstag') return `Jeden Monat am ${s.month_day}., ${time}`;
+  return s.interval_weeks > 1 ? `Alle ${s.interval_weeks} Wochen ${WD_ADJ[s.weekday - 1]}, ${time}` : `Jeden ${wd}, ${time}`;
+}
+
+// Gleiche Regel wie in der Datenbank (app.series_matches), für die Vorschau
+function seriesMatches(s, d) {
+  const isodow = ((d.getDay() + 6) % 7) + 1;
+  if (s.pattern === 'monatstag') return d.getDate() === s.month_day;
+  if (isodow !== s.weekday) return false;
+  if (s.pattern === 'monatlich') {
+    const nth = Math.floor((d.getDate() - 1) / 7) + 1;
+    const lastOfMonth = addDays(d, 7).getMonth() !== d.getMonth();
+    return s.month_weeks.includes(nth) || (s.month_weeks.includes(-1) && lastOfMonth);
+  }
+  const start = new Date(s.start_date + 'T00:00:00');
+  const anchor = addDays(start, (s.weekday - (((start.getDay() + 6) % 7) + 1) + 7) % 7);
+  if (d < anchor) return false;
+  return Math.round((d - anchor) / (7 * 86400000)) % s.interval_weeks === 0;
+}
+function nextDates(s, n = 4) {
+  const out = [];
+  let d = new Date(); d.setHours(0, 0, 0, 0);
+  const start = new Date(s.start_date + 'T00:00:00');
+  if (start > d) d = start;
+  const end = s.end_date ? new Date(s.end_date + 'T00:00:00') : null;
+  for (let i = 0; i < 800 && out.length < n; i++, d = addDays(d, 1)) {
+    if (end && d > end) break;
+    if (seriesMatches(s, d)) out.push(new Date(d));
+  }
+  return out;
+}
+
+function seriesDialog(typeId) {
+  const first = (typeId && typeById(typeId)) || state.lesson_types.find((t) => t.active);
   const type = typeSelect(first?.id);
   const weekday = h('select', null, WEEKDAYS.map((d, i) => h('option', { value: i + 1, selected: i === 5 }, d)));
+  const every = h('select', null, [1, 2, 3, 4].map((n) => h('option', { value: n }, n === 1 ? 'jede Woche' : `alle ${n} Wochen`)));
+  const weekBoxes = [1, 2, 3, 4, 5, -1].map((n) => h('input', { type: 'checkbox', value: n, checked: n === 1 }));
+  const weekList = h('fieldset', null, h('legend', null, 'Welche im Monat?'),
+    h('div', { class: 'row' }, weekBoxes.map((b) => h('label', { class: 'check' }, b, b.value === '-1' ? 'letzter' : `${b.value}.`))));
+  const monthDay = h('select', null, Array.from({ length: 31 }, (_, i) => h('option', { value: i + 1 }, `${i + 1}.`)));
   const time = h('input', { type: 'time', step: 900, value: '10:00' });
   const dur = h('input', { type: 'number', min: 15, step: 15, value: first?.default_duration_min || 60 });
   const cap = h('input', { type: 'number', min: 1, max: 50, value: first?.default_capacity || 1 });
   const price = h('input', { type: 'number', min: 0, step: '0.5', placeholder: `Standard: ${fmt.euro(first?.default_price_euro)}` });
-  const today = new Date();
-  const from = h('input', { type: 'date', value: toLocalInput(today).slice(0, 10) });
+  const from = h('input', { type: 'date', value: toLocalInput(new Date()).slice(0, 10) });
   const until = h('input', { type: 'date' });
+  const preview = h('p', { class: 'pay series-preview' });
+  let pattern = 'woechentlich';
+
+  const fWeekday = field('Wochentag', weekday); const fEvery = field('Wiederholen', every);
+  const fMonthDay = field('Tag im Monat', monthDay);
+  const pBtns = [['woechentlich', 'Wöchentlich'], ['monatlich', 'Bestimmte Wochen im Monat'], ['monatstag', 'Fester Tag im Monat']]
+    .map(([id, label]) => h('button', { type: 'button', onclick: () => { pattern = id; sync(); } }, label));
+  const current = () => ({
+    pattern, weekday: Number(weekday.value), interval_weeks: Number(every.value),
+    month_weeks: weekBoxes.filter((b) => b.checked).map((b) => Number(b.value)), month_day: Number(monthDay.value),
+    start_time: time.value || '00:00', start_date: from.value || toLocalInput(new Date()).slice(0, 10), end_date: until.value || null,
+  });
+  function sync() {
+    pBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(['woechentlich', 'monatlich', 'monatstag'][i] === pattern)));
+    fWeekday.classList.toggle('hidden', pattern === 'monatstag');
+    fEvery.classList.toggle('hidden', pattern !== 'woechentlich');
+    weekList.classList.toggle('hidden', pattern !== 'monatlich');
+    fMonthDay.classList.toggle('hidden', pattern !== 'monatstag');
+    const s = current();
+    if (pattern === 'monatlich' && !s.month_weeks.length) { preview.textContent = 'Bitte mindestens eine Woche ankreuzen.'; return; }
+    const dates = nextDates(s);
+    preview.textContent = `${seriesText(s)} – nächste Termine: ${dates.length ? dates.map((d) => fmt.short(d)).join(', ') : 'keine'}`;
+  }
+  [weekday, every, monthDay, time, from, until, ...weekBoxes].forEach((el) => el.addEventListener('change', sync));
   type.addEventListener('change', () => { const t = typeById(type.value); if (t) { dur.value = t.default_duration_min; cap.value = t.default_capacity; price.placeholder = `Standard: ${fmt.euro(t.default_price_euro)}`; } });
+  sync();
+
   openDialog({
-    title: 'Serie anlegen',
+    title: 'Wiederkehrenden Termin anlegen',
     body: h('div', { class: 'form-grid' },
-      h('p', { class: 'small' }, 'Die App legt die Einzeltermine automatisch an (immer 12 Wochen im Voraus). Einzelne Termine kannst du später ändern oder absagen.'),
       field('Art der Stunde', type),
-      h('div', { class: 'two' }, field('Wochentag', weekday), field('Uhrzeit', time)),
-      h('div', { class: 'two' }, field('Dauer (Min.)', dur), field('Plätze', cap)),
-      field('Preis in € (leer = Standard)', price),
-      h('div', { class: 'two' }, field('Ab', from), field('Bis (optional)', until))),
+      h('div', { class: 'segmented wrap', role: 'group', 'aria-label': 'Wie oft?' }, pBtns),
+      fWeekday, fEvery, weekList, fMonthDay,
+      h('div', { class: 'two' }, field('Uhrzeit', time), field('Dauer (Min.)', dur)),
+      h('div', { class: 'two' }, field('Plätze', cap), field('Preis in € (leer = Standard)', price)),
+      h('div', { class: 'two' }, field('Ab', from), field('Bis (optional)', until)),
+      preview,
+      h('p', { class: 'small' }, 'Die App legt die Termine automatisch an (immer 12 Wochen im Voraus). Einzelne Termine kannst du im Kalender ändern oder absagen.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {
-        label: 'Serie anlegen', class: 'primary',
+        label: 'Anlegen', class: 'primary',
         onClick: async () => {
+          const s = current();
+          if (pattern === 'monatlich' && !s.month_weeks.length) throw new Error('Bitte mindestens eine Woche im Monat ankreuzen.');
           await rpc('owner_create_series', {
-            p_token: token, p_lesson_type: type.value, p_weekday: Number(weekday.value), p_start_time: time.value,
+            p_token: token, p_lesson_type: type.value, p_weekday: s.weekday, p_start_time: time.value,
             p_duration_min: Number(dur.value), p_capacity: Number(cap.value),
             p_price_euro: price.value === '' ? null : Number(price.value),
             p_start_date: from.value || null, p_end_date: until.value || null, p_horizon_weeks: 12,
+            p_pattern: pattern, p_interval_weeks: s.interval_weeks,
+            p_month_weeks: pattern === 'monatlich' ? s.month_weeks : null, p_month_day: pattern === 'monatstag' ? s.month_day : null,
           });
-          toast('Serie angelegt.'); load();
+          toast('Wiederkehrender Termin angelegt.'); load();
         },
       },
     ],
@@ -729,60 +890,94 @@ function editFamilyDialog(f) {
 }
 
 // ---------------------------------------------------------------- Einstellungen
+const activeSeries = () => state.series.filter((s) => s.active);
+const SETTINGS_CATS = [
+  { id: 'stunden', title: 'Stundentypen, Preise & wiederkehrende Termine', sub: () => `${state.lesson_types.filter((t) => t.active).length} Stundentypen · ${activeSeries().length} wiederkehrende Termine` },
+  { id: 'karten', title: 'Reitstundenkarten', sub: () => `${state.cardInfo.products.filter((p) => p.active).length} Karten zum Anfragen (z. B. 6er-Karte)` },
+  { id: 'treue', title: 'Treueprogramme (Stempelkarten)', sub: () => `${state.programs.filter((p) => p.active).length} aktiv` },
+  { id: 'ankuendigungen', title: 'Ankündigungen', sub: () => `${state.announcements.length} sichtbar` },
+  { id: 'konto', title: 'Benachrichtigungen & Zugang', sub: () => 'Push, Einladung, eigener Code, Abmelden' },
+];
+
 function viewSettings() {
+  const cat = SETTINGS_CATS.find((c) => c.id === settingsCat);
+  if (!cat) {
+    return [h('h1', null, 'Einstellungen'),
+      h('nav', { class: 'stack', 'aria-label': 'Einstellungen' }, SETTINGS_CATS.map((c) => h('button', {
+        class: 'card cat-link', type: 'button', onclick: () => { settingsCat = c.id; render(); window.scrollTo(0, 0); },
+      }, h('span', null, h('strong', null, c.title), h('span', { class: 'small muted' }, c.sub())), h('span', { 'aria-hidden': 'true' }, '›'))))];
+  }
+  const sections = settingsSections();
   return [
-    h('h1', null, 'Einstellungen'),
-    section('Stundentypen & Preise', [
-      state.lesson_types.map((t) => h('article', { class: t.active ? 'card compact' : 'card compact cancelled' },
-        h('div', { class: 'spread' },
-          h('div', null, h('strong', null, t.label), h('p', { class: 'small' }, `${fmt.minutes(t.default_duration_min)} · ${t.default_capacity} ${t.default_capacity === 1 ? 'Platz' : 'Plätze'} · ${fmt.euro(t.default_price_euro)}${t.active ? '' : ' · ausgeblendet'}`),
-            ruleOf(t.id) ? h('p', { class: 'small' }, `Buchen ${leadText(ruleOf(t.id).book_until_min)} · Kartenstunde ohne Abzug absagen ${leadText(ruleOf(t.id).card_cancel_min)}`) : null),
-          h('button', { class: 'small ghost', type: 'button', onclick: () => typeDialog(t) }, 'Bearbeiten')))),
-      h('button', { type: 'button', onclick: () => typeDialog() }, 'Stundentyp anlegen'),
-    ]),
-    section('Reitstundenkarten (z. B. 6er-Karte)', [
+    h('button', { class: 'ghost small', type: 'button', onclick: () => { settingsCat = null; render(); window.scrollTo(0, 0); } }, '‹ Alle Einstellungen'),
+    h('h1', null, cat.title),
+    sections[cat.id],
+  ];
+}
+
+function typeCard(t) {
+  const series = activeSeries().filter((s) => s.lesson_type_id === t.id);
+  return h('article', { class: t.active ? 'card compact' : 'card compact cancelled' },
+    h('div', { class: 'spread' },
+      h('div', null, h('strong', null, t.label), h('p', { class: 'small' }, `${fmt.minutes(t.default_duration_min)} · ${t.default_capacity} ${t.default_capacity === 1 ? 'Platz' : 'Plätze'} · ${fmt.euro(t.default_price_euro)}${t.active ? '' : ' · ausgeblendet'}`),
+        ruleOf(t.id) ? h('p', { class: 'small' }, `Buchen ${leadText(ruleOf(t.id).book_until_min)} · Kartenstunde ohne Abzug absagen ${leadText(ruleOf(t.id).card_cancel_min)}`) : null),
+      h('button', { class: 'small ghost', type: 'button', onclick: () => typeDialog(t) }, 'Bearbeiten')),
+    t.active ? h('div', { class: 'stack', style: { gap: '6px' } },
+      h('p', { class: 'small muted' }, 'Wiederkehrende Termine:'),
+      series.length ? series.map((s) => h('div', { class: 'spread' },
+        h('div', null, h('strong', { class: 'small' }, seriesText(s)),
+          h('p', { class: 'small' }, `${fmt.minutes(s.duration_min)} · ${s.capacity} Plätze${s.price_euro != null ? ` · ${fmt.euro(s.price_euro)}` : ''}${s.end_date ? ` · bis ${fmt.short(s.end_date + 'T12:00:00')}` : ''}`)),
+        h('button', { class: 'small danger', type: 'button', onclick: () => endSeriesDialog(s) }, 'Beenden')))
+        : h('p', { class: 'small' }, 'Keine.'),
+      h('button', { class: 'small', type: 'button', onclick: () => seriesDialog(t.id) }, '+ Wiederkehrenden Termin anlegen')) : null);
+}
+
+function settingsSections() {
+  return {
+    stunden: [
+      h('p', { class: 'small muted' }, 'Hier legst du die Arten von Stunden mit Preis an – und je Stundentyp, wann sie regelmäßig stattfinden (z. B. jeden Samstag, alle 2 Wochen oder am 1. Samstag im Monat).'),
+      state.lesson_types.map(typeCard),
+      h('button', { class: 'primary', type: 'button', onclick: () => typeDialog() }, 'Stundentyp anlegen'),
+    ],
+    karten: [
       state.cardInfo.products.length ? state.cardInfo.products.map((p) => h('article', { class: p.active ? 'card compact' : 'card compact cancelled' },
         h('div', { class: 'spread' },
           h('div', null, h('strong', null, p.label),
             h('p', { class: 'small' }, `${p.lessons} × ${p.type_label} · ${fmt.euro(p.price_euro)}${p.active ? '' : ' · ausgeblendet'}`)),
           h('button', { class: 'small ghost', type: 'button', onclick: () => cardProductDialog(p) }, 'Bearbeiten'))))
-        : h('p', { class: 'small' }, 'Noch keine Karte. Familien können Karten kaufen, sobald du eine anlegst.'),
-      h('button', { type: 'button', onclick: () => cardProductDialog() }, 'Karte anlegen'),
-    ]),
-    section('Treueprogramme', [
+        : h('p', { class: 'small' }, 'Noch keine Karte. Familien können Karten anfragen, sobald du eine anlegst.'),
+      h('button', { class: 'primary', type: 'button', onclick: () => cardProductDialog() }, 'Karte anlegen'),
+    ],
+    treue: [
+      h('p', { class: 'small muted' }, 'Stempelkarten zum Sammeln: Nach jeder Stunde gibt es einen Stempel, bei voller Karte eine Belohnung. Hat nichts mit den Reitstundenkarten zu tun.'),
       state.programs.length ? state.programs.map((p) => h('article', { class: p.active ? 'card compact' : 'card compact cancelled' },
         h('div', { class: 'spread' },
           h('div', null, h('strong', null, p.name),
             h('p', { class: 'small' }, `${p.stamp_goal} Stempel → ${fmt.reward(p.reward_type, p.reward_value)} · ${p.all_types ? 'alle Stunden' : p.lesson_type_ids.map((id) => typeById(id)?.label).filter(Boolean).join(', ')}${p.active ? '' : ' · inaktiv'}`)),
           h('button', { class: 'small ghost', type: 'button', onclick: () => programDialog(p) }, 'Bearbeiten'))))
         : h('p', { class: 'small' }, 'Noch kein Treueprogramm.'),
-      h('button', { type: 'button', onclick: () => programDialog() }, 'Treueprogramm anlegen'),
-    ]),
-    section('Ankündigungen', [
+      h('button', { class: 'primary', type: 'button', onclick: () => programDialog() }, 'Treueprogramm anlegen'),
+    ],
+    ankuendigungen: [
+      h('p', { class: 'small muted' }, 'Ankündigungen sehen alle Familien oben in ihrer App.'),
       state.announcements.length ? state.announcements.map((a) => h('article', { class: 'card compact' },
         h('div', { class: 'spread' },
           h('div', null, h('strong', null, a.title), a.body ? h('p', { class: 'small' }, a.body) : null,
             h('p', { class: 'small' }, a.valid_until ? `Sichtbar bis ${fmt.short(a.valid_until + 'T12:00:00')}` : 'Ohne Ablaufdatum')),
           h('button', { class: 'small danger', type: 'button', onclick: async (e) => { if (await confirmDialog('Ankündigung löschen', `„${a.title}" löschen?`, 'Löschen', true)) act(e.currentTarget, () => rpc('owner_delete_announcement', { p_token: token, p_id: a.id }), 'Gelöscht.'); } }, 'Löschen'))))
         : h('p', { class: 'small' }, 'Keine Ankündigungen.'),
-      h('button', { type: 'button', onclick: announcementDialog }, 'Ankündigung veröffentlichen'),
-    ]),
-    section('Serien', [
-      state.series.filter((s) => s.active).length ? state.series.filter((s) => s.active).map((s) => h('article', { class: 'card compact' },
-        h('div', { class: 'spread' },
-          h('div', null, h('strong', null, `Jeden ${WEEKDAYS[s.weekday - 1]}, ${s.start_time.slice(0, 5)} Uhr`),
-            h('p', { class: 'small' }, `${s.type_label} · ${fmt.minutes(s.duration_min)} · ${s.capacity} Plätze${s.end_date ? ` · bis ${fmt.short(s.end_date + 'T12:00:00')}` : ''}`)),
-          h('button', { class: 'small danger', type: 'button', onclick: () => endSeriesDialog(s) }, 'Serie beenden'))))
-        : h('p', { class: 'small' }, 'Keine laufenden Serien. Neue Serien legst du im Kalender an.'),
-    ]),
-    section('Benachrichtigungen', [pushControls()]),
-    section('Zugang', [
-      h('div', { class: 'row' },
-        h('button', { type: 'button', onclick: () => copy(inviteText(), 'Einladung kopiert – jetzt z. B. in WhatsApp einfügen.') }, 'Einladungstext kopieren'),
-        h('button', { type: 'button', onclick: changeCodeDialog }, 'Meinen Code ändern'),
-        h('button', { class: 'danger', type: 'button', onclick: logout }, 'Abmelden')),
-    ]),
-  ];
+      h('button', { class: 'primary', type: 'button', onclick: announcementDialog }, 'Ankündigung veröffentlichen'),
+    ],
+    konto: [
+      section('Benachrichtigungen', [pushControls()]),
+      section('Zugang', [
+        h('div', { class: 'row' },
+          h('button', { type: 'button', onclick: () => copy(inviteText(), 'Einladung kopiert – jetzt z. B. in WhatsApp einfügen.') }, 'Einladungstext kopieren'),
+          h('button', { type: 'button', onclick: changeCodeDialog }, 'Meinen Code ändern'),
+          h('button', { class: 'danger', type: 'button', onclick: logout }, 'Abmelden')),
+      ]),
+    ],
+  };
 }
 
 const ruleOf = (typeId) => state.cardInfo.type_rules.find((r) => r.id === typeId);
@@ -826,8 +1021,9 @@ function typeDialog(t) {
   const cap = h('input', { type: 'number', min: 1, max: 50, value: t?.default_capacity ?? 1 });
   const active = h('input', { type: 'checkbox', checked: t ? t.active : true });
   const rule = t ? ruleOf(t.id) : null;
-  const bookUntil = leadSelect(rule ? rule.book_until_min : 240);
-  const cardCancel = leadSelect(rule ? rule.card_cancel_min : 120);
+  const bookUntil = leadSelect(rule ? rule.book_until_min : 720);
+  const cardCancel = leadSelect(rule ? rule.card_cancel_min : 1440);
+  const recurring = h('input', { type: 'checkbox', checked: !t });
   openDialog({
     title: t ? 'Stundentyp bearbeiten' : 'Stundentyp anlegen',
     body: h('div', { class: 'form-grid' }, field('Bezeichnung', label),
@@ -835,6 +1031,7 @@ function typeDialog(t) {
       field('Plätze (Standard)', cap),
       h('div', { class: 'two' }, field('Buchen möglich bis', bookUntil), field('Kartenstunde ohne Abzug absagen bis', cardCancel)),
       h('label', { class: 'check' }, active, 'Aktiv'),
+      h('label', { class: 'check' }, recurring, 'Danach gleich wiederkehrende Termine anlegen (z. B. jeden Samstag)'),
       h('p', { class: 'small' }, 'Preisänderungen gelten für alle Termine ohne eigenen Preis. Sagt jemand eine Kartenstunde später ab, wird sie nur dann nicht abgezogen, wenn ein anderes Kind den Platz bucht.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
@@ -844,7 +1041,9 @@ function typeDialog(t) {
           if (!label.value.trim()) throw new Error('Bitte eine Bezeichnung eingeben.');
           const id = await rpc('owner_save_lesson_type', { p_token: token, p_id: t ? t.id : null, p_label: label.value, p_duration_min: Number(dur.value), p_price_euro: Number(price.value || 0), p_default_capacity: Number(cap.value || 1), p_active: active.checked, p_sort: t ? t.sort : state.lesson_types.length + 1 });
           await rpc('owner_save_lesson_rules', { p_token: token, p_type: id || t.id, p_book_until_min: Number(bookUntil.value), p_card_cancel_min: Number(cardCancel.value) });
-          toast('Gespeichert.'); load();
+          toast('Gespeichert.');
+          await load();
+          if (recurring.checked && active.checked) setTimeout(() => seriesDialog(id || t.id), 50);
         },
       },
     ],
@@ -911,13 +1110,13 @@ function announcementDialog() {
 function endSeriesDialog(s) {
   const until = h('input', { type: 'date', value: toLocalInput(new Date()).slice(0, 10) });
   openDialog({
-    title: 'Serie beenden',
-    body: h('div', { class: 'stack' }, h('p', null, `Jeden ${WEEKDAYS[s.weekday - 1]}, ${s.start_time.slice(0, 5)} Uhr – ${s.type_label}`),
+    title: 'Wiederkehrenden Termin beenden',
+    body: h('div', { class: 'stack' }, h('p', null, `${seriesText(s)} – ${s.type_label}`),
       field('Letzter Termin am', until),
-      h('p', { class: 'small' }, 'Alle späteren Termine dieser Serie werden abgesagt (auch gebuchte). Einzeln geänderte Termine bleiben bestehen.')),
+      h('p', { class: 'small' }, 'Alle späteren Termine davon werden abgesagt (auch gebuchte). Einzeln geänderte Termine bleiben bestehen.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
-      { label: 'Serie beenden', class: 'danger', onClick: async () => { await rpc('owner_end_series', { p_token: token, p_series: s.id, p_end_date: until.value }); toast('Serie beendet.'); load(); } },
+      { label: 'Beenden', class: 'danger', onClick: async () => { await rpc('owner_end_series', { p_token: token, p_series: s.id, p_end_date: until.value }); toast('Beendet.'); load(); } },
     ],
   });
 }
