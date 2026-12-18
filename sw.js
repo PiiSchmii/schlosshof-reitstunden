@@ -1,5 +1,5 @@
 // Service Worker: speichert nur die App-Dateien (Offline-Hülle). Daten aus der Datenbank werden NIE gespeichert.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const SHELL = [
   './', 'index.html', 'styles.css', 'config.js', 'manifest.webmanifest',
   'js/main.js', 'js/api.js', 'js/ui.js', 'js/family.js', 'js/owner.js',
@@ -26,4 +26,27 @@ self.addEventListener('fetch', (e) => {
       return res;
     }).catch(() => caches.match(e.request).then((r) => r || caches.match('index.html'))),
   );
+});
+
+// Push-Benachrichtigungen für Kim (Inhalt ist auf dem Weg verschlüsselt)
+self.addEventListener('push', (e) => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'Schlosshof', body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'Schlosshof Reitstunden', {
+    body: d.body || '',
+    icon: 'assets/icon-192.png',
+    badge: 'assets/icon-192.png',
+    data: { url: './#owner' },
+  }));
+});
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const target = new URL('./#owner', self.registration.scope).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+    for (const c of list) {
+      if (c.url.includes('#owner') && 'focus' in c) return c.focus();
+    }
+    return self.clients.openWindow(target);
+  }));
 });

@@ -43,7 +43,8 @@ h3 { font-size: 17px; font-weight: 600; }
 p { margin: 0; }
 .small, small { font-size: 13px; color: var(--ink-soft); }
 .muted { color: var(--ink-soft); }
-.hidden { display: none !important; }
+.hidden, [hidden] { display: none !important; }
+.kids { display: grid; gap: 12px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 :focus-visible { outline: 3px solid var(--saddle); outline-offset: 2px; border-radius: 6px; }
