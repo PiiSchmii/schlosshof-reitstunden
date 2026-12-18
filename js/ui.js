@@ -77,6 +77,22 @@ export const fmt = {
   reward: (type, value) => (type === 'discount' ? `${value} % Rabatt` : String(value)),
 };
 
+// Endpreis mit Belohnungen. Rabatte werden zusammengezählt (z. B. 10 % Stempelkarte + 10 % Nachrücker = 20 %),
+// höchstens 100 %. Goodies ändern den Preis nicht. Gerundet auf Cent.
+export function priceWithRewards(base, rewards) {
+  const list = (rewards || []).filter(Boolean);
+  const pct = Math.min(100, list.filter((r) => r.reward_type === 'discount').reduce((s, r) => s + Number(r.reward_value || 0), 0));
+  const b = Number(base || 0);
+  const final = Math.round(b * (100 - pct)) / 100;
+  return { base: b, pct, final, discounted: pct > 0 };
+}
+
+// Kurzer Text: "16,20 € statt 18,00 €" bzw. nur der Preis
+export function priceLine(base, rewards) {
+  const p = priceWithRewards(base, rewards);
+  return p.discounted ? `${fmt.euro(p.final)} statt ${fmt.euro(p.base)}` : fmt.euro(p.base);
+}
+
 export function relDay(d) {
   const key = fmt.dayKey(d);
   const today = fmt.dayKey(new Date());

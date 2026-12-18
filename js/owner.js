@@ -2,7 +2,7 @@
 import { rpc, session, setUnauthorizedHandler } from './api.js';
 import {
   h, clear, icon, fmt, relDay, groupByDay, toast, openDialog, confirmDialog, run, field, empty,
-  toLocalInput, fromLocalInput, ALLOWED_DISCOUNTS,
+  toLocalInput, fromLocalInput, ALLOWED_DISCOUNTS, priceWithRewards, priceLine,
 } from './ui.js';
 
 let root;
@@ -40,12 +40,15 @@ async function load() {
   if (loading) return;
   loading = true;
   try {
-    const [s, pending] = await Promise.all([
+    const [s, pending, prices] = await Promise.all([
       rpc('owner_state', { p_token: token, p_from: weekStart.toISOString(), p_to: addDays(weekStart, 7).toISOString() }),
       rpc('owner_pending_families', { p_token: token }),
+      rpc('owner_price_info', { p_token: token }),
     ]);
     state = s;
     state.pending = pending || [];
+    state.priceInfo = new Map(((prices && prices.bookings) || []).map((x) => [x.booking_id, x]));
+    state.slotBase = new Map(((prices && prices.slots) || []).map((x) => [x.slot_id, x.base]));
     render();
     askLastMinute();
   } catch (e) {
@@ -158,6 +161,7 @@ function viewTasks() {
   if (t.redemptions.length) sections.push(section('Belohnungen einlösen', t.redemptions.map((r) => h('article', { class: 'card compact' },
     h('div', { class: 'bonus' }, icon('gift'), `${r.kind === 'treue' ? 'Stempelkarte' : 'Nachrücker-Bonus'}: ${fmt.reward(r.reward_type, r.reward_value)}`),
     h('p', null, `${r.rider_name} (${r.family_name}) · ${r.type_label}, ${fmt.when(r.starts_at)}`),
+    payLine(r.booking_id),
     h('div', { class: 'row' }, h('button', { class: 'primary small', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_mark_redeemed', { p_token: token, p_booking: r.booking_id, p_kind: r.kind }), 'Als eingelöst abgehakt.') }, 'Eingelöst')),
   ))));
 
@@ -196,7 +200,19 @@ async function setAttendance(bookingId, value, btn) {
   load();
 }
 
-function rewardPicker() {
+// "Zu zahlen: 16,20 € statt 18,00 €" für Buchungen mit Belohnung
+function payLine(bookingId) {
+  const pi = state.priceInfo && state.priceInfo.get(bookingId);
+  if (!pi) return null;
+  const rewards = [pi.loyalty, pi.last_minute].filter(Boolean);
+  const p = priceWithRewards(pi.base, rewards);
+  const goodies = rewards.filter((r) => r.reward_type === 'goodie').map((r) => r.reward_value);
+  return h('p', { class: 'pay' }, 'Zu zahlen: ', h('strong', null, fmt.euro(p.final)),
+    p.discounted ? ` statt ${fmt.euro(p.base)} (−${p.pct} %)` : '',
+    goodies.length ? ` + Goodie: ${goodies.join(', ')}` : '');
+}
+
+function rewardPicker(base) {
   let type = 'discount';
   const pct = h('select', null, ALLOWED_DISCOUNTS.map((v) => h('option', { value: v, selected: v === 10 }, `${v} %`)));
   const goodie = h('input', { maxlength: 80, placeholder: 'z. B. Cappy geschenkt' });
@@ -212,17 +228,28 @@ function rewardPicker() {
     pctField.classList.toggle('hidden', t !== 'discount');
     goodieField.classList.toggle('hidden', t !== 'goodie');
   };
-  bDisc.addEventListener('click', () => setType('discount'));
-  bGood.addEventListener('click', () => setType('goodie'));
+  const preview = h('p', { class: 'bonus' });
+  const updatePreview = () => {
+    const has = base !== undefined && base !== null;
+    preview.classList.toggle('hidden', !has);
+    if (!has) return;
+    preview.textContent = type === 'discount'
+      ? `Wer nachrückt, zahlt dann ${priceLine(base, [{ reward_type: 'discount', reward_value: pct.value }])}.`
+      : `Wer nachrückt, zahlt ${fmt.euro(base)} und bekommt das Goodie.`;
+  };
+  bDisc.addEventListener('click', () => { setType('discount'); updatePreview(); });
+  bGood.addEventListener('click', () => { setType('goodie'); updatePreview(); });
+  pct.addEventListener('change', updatePreview);
+  updatePreview();
   return {
-    node: h('div', { class: 'stack' }, h('div', { class: 'segmented', role: 'group', 'aria-label': 'Art der Belohnung' }, bDisc, bGood), pctField, goodieField),
+    node: h('div', { class: 'stack' }, h('div', { class: 'segmented', role: 'group', 'aria-label': 'Art der Belohnung' }, bDisc, bGood), pctField, goodieField, preview),
     value: () => ({ type, value: type === 'discount' ? pct.value : goodie.value.trim() }),
   };
 }
 
 function lastMinuteDialog(q) {
   askedQuestions.add(q.id);
-  const pick = rewardPicker();
+  const pick = rewardPicker(state.slotBase && state.slotBase.get(q.slot_id));
   return openDialog({
     title: 'Platz frei geworden',
     body: h('div', { class: 'stack' },
@@ -318,7 +345,7 @@ function ownerSlotCard(s) {
     s.series_id ? h('span', { class: 'pill info' }, s.detached ? 'Serie (geändert)' : 'Serie') : null,
     s.from_request ? h('span', { class: 'pill info' }, 'Terminwunsch') : null,
     s.cancelled_at ? h('span', { class: 'pill danger' }, 'Abgesagt') : null,
-    ...s.offers.map((o) => h('span', { class: 'pill warn' }, o.status === 'aktiv' ? `Bonus aktiv: ${fmt.reward(o.reward_type, o.reward_value)}` : `Bonus vergeben: ${fmt.reward(o.reward_type, o.reward_value)}`)),
+    ...s.offers.map((o) => h('span', { class: 'pill warn' }, o.status === 'aktiv' ? `Bonus aktiv: ${fmt.reward(o.reward_type, o.reward_value)}${o.reward_type === 'discount' ? ` → ${fmt.euro(priceWithRewards(s.effective_price, [o]).final)}` : ''}` : `Bonus vergeben: ${fmt.reward(o.reward_type, o.reward_value)}`)),
   ].filter(Boolean);
 
   const details = isOpen ? h('div', { class: 'stack' },
@@ -379,6 +406,7 @@ function bookingRow(s, b, started) {
       h('div', null, h('strong', null, `${b.rider_name}${b.age ? ` (${b.age})` : ''}`), ' · ', b.family_name),
       h('span', { class: 'small' }, b.source === 'owner' ? 'von dir eingetragen' : b.source === 'wunsch' ? 'Terminwunsch' : `gebucht ${fmt.when(b.booked_at)}`)),
     rewards.length ? h('div', { class: 'row' }, rewards) : null,
+    payLine(b.id),
     controls,
   );
 }

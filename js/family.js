@@ -2,7 +2,7 @@
 import { rpc, session, setUnauthorizedHandler } from './api.js';
 import {
   h, clear, icon, fmt, relDay, groupByDay, toast, openDialog, confirmDialog, run, field, empty,
-  toLocalInput, fromLocalInput,
+  toLocalInput, fromLocalInput, priceWithRewards,
 } from './ui.js';
 
 let root;
@@ -289,7 +289,10 @@ function slotCard(s) {
     s.note ? h('p', { class: 'small' }, s.note) : null,
     offers.length ? h('div', { class: 'bonus' }, icon('gift'),
       h('span', null, `Nachrücker-Bonus: ${fmt.reward(offers[0].reward_type, offers[0].reward_value)}`,
-        offers.length > 1 ? ` (${offers.length} Plätze)` : ' – nur für diesen Platz!')) : null,
+        offers.length > 1 ? ` (${offers.length} Plätze)` : ' – nur für diesen Platz!',
+        offers[0].reward_type === 'discount'
+          ? h('strong', { class: 'pay-inline' }, `Du zahlst nur ${fmt.euro(priceWithRewards(s.price_euro, [offers[0]]).final)} statt ${fmt.euro(s.price_euro)}.`)
+          : null)) : null,
     mine.length ? h('p', null, h('span', { class: 'pill info' }, `Angemeldet: ${mine.map(riderName).join(', ')}`)) : null,
     action,
   );
@@ -333,10 +336,15 @@ async function bookFlow(slot, remaining, btn) {
     r.last_minute_reward ? `${riderName(r.id)}: Nachrücker-Bonus – ${fmt.reward(r.last_minute_reward.reward_type, r.last_minute_reward.reward_value)}` : null,
     r.loyalty_reward ? `${riderName(r.id)}: Deine volle Stempelkarte wird eingelöst – ${fmt.reward(r.loyalty_reward.reward_type, r.loyalty_reward.reward_value)}` : null,
   ].filter(Boolean));
+  const pays = results.map((r) => {
+    const p = priceWithRewards(slot.price_euro, [r.last_minute_reward, r.loyalty_reward]);
+    return p.discounted ? `${riderName(r.id)} zahlt für diese Stunde nur ${fmt.euro(p.final)} statt ${fmt.euro(p.base)}.` : null;
+  }).filter(Boolean);
   if (bonuses.length) {
     await openDialog({
       title: 'Gebucht – mit Bonus!',
       body: h('div', { class: 'stack' }, bonuses.map((b) => h('div', { class: 'bonus' }, icon('gift'), b)),
+        pays.map((t) => h('p', { class: 'pay' }, h('strong', null, t))),
         h('p', { class: 'small' }, 'Kim löst den Bonus vor Ort für dich ein.')),
       actions: [{ label: 'Super', class: 'primary' }],
     });
@@ -360,6 +368,10 @@ function bookingCard(b) {
     b.loyalty_reward ? h('div', { class: 'bonus' }, icon('gift'), `Stempelkarte wird eingelöst: ${fmt.reward(b.loyalty_reward.reward_type, b.loyalty_reward.reward_value)}`) : null,
     b.last_minute_reward ? h('div', { class: 'bonus' }, icon('gift'), `Nachrücker-Bonus: ${fmt.reward(b.last_minute_reward.reward_type, b.last_minute_reward.reward_value)}`) : null,
   ];
+  const pay = priceWithRewards(b.price_euro, [b.loyalty_reward, b.last_minute_reward]);
+  if (pay.discounted && b.status !== 'storniert') {
+    rewards.push(h('p', { class: 'pay' }, 'Ihr zahlt nur ', h('strong', null, fmt.euro(pay.final)), ` statt ${fmt.euro(pay.base)} (−${pay.pct} %).`));
+  }
   let status = null;
   let actions = null;
   if (b.is_future) {
