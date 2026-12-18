@@ -1,0 +1,478 @@
+// Familien-Ansicht: freie Termine, buchen, stornieren, Stempelkarte, Terminwünsche
+import { rpc, session, setUnauthorizedHandler } from './api.js';
+import {
+  h, clear, icon, fmt, relDay, groupByDay, toast, openDialog, confirmDialog, run, field, empty,
+  toLocalInput, fromLocalInput,
+} from './ui.js';
+
+let root;
+let token = null;
+let state = null;
+let tab = 'termine';
+let loading = false;
+
+const DISMISSED_KEY = 'schlosshof.dismissed';
+const dismissed = new Set(JSON.parse(localStorage.getItem(DISMISSED_KEY) || '[]'));
+
+export function startFamily(el) {
+  root = el;
+  setUnauthorizedHandler(() => { session.clear('family'); token = null; state = null; renderLogin('Bitte melde dich neu an.'); });
+  const s = session.get('family');
+  if (s && s.token) { token = s.token; load(); } else renderLogin();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) autoRefresh(); });
+  setInterval(autoRefresh, 60000);
+}
+
+function autoRefresh() {
+  if (!token || document.hidden || document.querySelector('dialog[open]')) return;
+  if (tab === 'wunsch' && document.querySelector('#wish-form')) return; // Eingaben nicht überschreiben
+  load();
+}
+
+async function load() {
+  if (loading) return;
+  loading = true;
+  try {
+    state = await rpc('family_state', { p_token: token });
+    render();
+  } catch (e) {
+    if (!state && token) clear(root, h('div', { class: 'loading' }, h('p', null, e.message)));
+    else if (token) toast(e.message);
+  } finally { loading = false; }
+}
+
+// ---------------------------------------------------------------- Login
+function renderLogin(message) {
+  const name = h('input', { id: 'login-name', autocomplete: 'given-name', required: true });
+  const code = h('input', { id: 'login-code', autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', required: true, maxlength: 12 });
+  const err = h('p', { class: message ? 'error' : 'error hidden', role: 'alert' }, message || '');
+  const btn = h('button', { class: 'primary block', type: 'submit' }, 'Anmelden');
+  const form = h('form', {
+    class: 'card',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.classList.add('hidden');
+      btn.disabled = true;
+      try {
+        const res = await rpc('family_login', { p_name: name.value, p_code: code.value });
+        token = res.token;
+        session.set('family', { token: res.token, name: res.name });
+        tab = 'termine';
+        clear(root, h('div', { class: 'loading' }, 'Wird geladen …'));
+        await load();
+      } catch (ex) {
+        err.textContent = ex.message;
+        err.classList.remove('hidden');
+      } finally { btn.disabled = false; }
+    },
+  },
+    h('h2', null, 'Anmelden'),
+    field('Vorname deines Kindes oder Familienname', name),
+    field('Persönlicher Code', code, 'Den Code bekommst du von Kim.'),
+    err,
+    btn,
+  );
+  clear(root, h('div', { class: 'login' },
+    h('div', { class: 'hero', role: 'img', 'aria-label': 'Pferde auf der Koppel am Schlosshof' }),
+    h('div', { class: 'panel' },
+      h('div', { class: 'brand' },
+        h('img', { src: 'assets/logo.png', alt: 'Logo Schlosshof' }),
+        h('div', null, h('h1', null, 'Reitstunden'), h('p', null, 'Schlosshof Holzgerlingen')),
+      ),
+      form,
+    ),
+  ));
+}
+
+// ---------------------------------------------------------------- Rahmen
+function render() {
+  const y = window.scrollY;
+  const openWish = (state.requests || []).find((r) => r.status === 'offen');
+  const wishWaiting = openWish && last(openWish.proposals)?.by === 'owner';
+
+  const tabs = [
+    { id: 'termine', label: 'Termine', icon: 'calendar' },
+    { id: 'meine', label: 'Meine Stunden', icon: 'list' },
+    { id: 'karte', label: 'Stempelkarte', icon: 'shoe' },
+    { id: 'wunsch', label: 'Wunsch', icon: 'chat', count: wishWaiting ? 1 : 0 },
+  ];
+
+  const content = {
+    termine: viewSlots, meine: viewBookings, karte: viewLoyalty, wunsch: viewWish,
+  }[tab]();
+
+  clear(root, h('div', { class: 'app' },
+    h('header', { class: 'topbar' },
+      h('img', { src: 'assets/logo.png', alt: '' }),
+      h('div', { class: 'title' }, h('strong', null, 'Schlosshof Reitstunden'), h('span', null, state.family.name)),
+      h('button', { type: 'button', onclick: logout }, 'Abmelden'),
+    ),
+    h('main', null, viewAnnouncements(), content),
+    h('nav', { class: 'tabbar', 'aria-label': 'Bereiche' }, h('div', { class: 'inner' },
+      tabs.map((t) => h('button', {
+        type: 'button',
+        'aria-current': tab === t.id ? 'page' : null,
+        onclick: () => { tab = t.id; render(); window.scrollTo(0, 0); },
+      }, icon(t.icon), t.label, t.count ? h('span', { class: 'count', 'aria-label': 'neu' }, String(t.count)) : null)),
+    )),
+  ));
+  window.scrollTo(0, y);
+}
+
+async function logout() {
+  if (!(await confirmDialog('Abmelden', 'Möchtest du dich auf diesem Gerät abmelden?', 'Abmelden'))) return;
+  try { await rpc('logout', { p_token: token }); } catch { /* egal */ }
+  session.clear('family');
+  token = null; state = null;
+  renderLogin();
+}
+
+function viewAnnouncements() {
+  const list = (state.announcements || []).filter((a) => !dismissed.has(a.id));
+  return list.map((a) => h('section', { class: 'notice', 'aria-label': 'Ankündigung' },
+    h('h3', null, a.title),
+    a.body ? h('p', null, a.body) : null,
+    h('button', {
+      class: 'close', type: 'button', 'aria-label': 'Ankündigung schließen',
+      onclick: () => { dismissed.add(a.id); localStorage.setItem(DISMISSED_KEY, JSON.stringify([...dismissed])); render(); },
+    }, '✕'),
+  ));
+}
+
+const last = (arr) => (arr && arr.length ? arr[arr.length - 1] : null);
+const riderName = (id) => state.riders.find((r) => r.id === id)?.first_name || '';
+
+// ---------------------------------------------------------------- Termine
+function viewSlots() {
+  const slots = state.slots || [];
+  const head = h('div', { class: 'section-head' },
+    h('h1', null, 'Freie Termine'),
+    h('p', { class: 'small' }, 'Buchen geht bis 8 Stunden vor Beginn.'),
+  );
+  if (!state.riders.length) return [head, empty('Für eure Familie ist noch kein Kind eingetragen. Bitte sag Kim Bescheid.')];
+  if (!slots.length) return [head, empty('Gerade sind keine Termine eingestellt. Schau bald wieder vorbei!')];
+
+  return [head, groupByDay(slots, (s) => s.starts_at).map((g) => h('section', { class: 'stack' },
+    h('h2', { class: 'day-label' }, relDay(g.date)),
+    g.items.map(slotCard),
+  ))];
+}
+
+function slotCard(s) {
+  const mine = s.my_rider_ids || [];
+  const remaining = state.riders.filter((r) => !mine.includes(r.id));
+  const offers = s.offers || [];
+  let action = null;
+  if (remaining.length) {
+    if (s.free <= 0) action = h('button', { class: 'block', disabled: true }, 'Ausgebucht');
+    else if (!s.bookable) action = h('button', { class: 'block', disabled: true }, 'Buchung geschlossen');
+    else action = h('button', { class: 'primary block', type: 'button', onclick: (e) => bookFlow(s, remaining, e.currentTarget) }, 'Stunde buchen');
+  }
+  return h('article', { class: offers.length ? 'card highlight' : 'card' },
+    h('div', { class: 'spread' },
+      h('div', { class: 'stack', style: { gap: '4px' } },
+        h('h3', null, s.type_label),
+        h('div', { class: 'meta' },
+          h('span', { class: 'time' }, fmt.range(s.starts_at, s.ends_at)),
+          h('span', null, fmt.minutes(s.duration_min)),
+          h('span', { class: 'price' }, fmt.euro(s.price_euro)),
+        ),
+      ),
+      s.free > 0
+        ? h('span', { class: 'pill free' }, `${s.free} von ${s.capacity} frei`)
+        : h('span', { class: 'pill full' }, 'Ausgebucht'),
+    ),
+    s.note ? h('p', { class: 'small' }, s.note) : null,
+    offers.length ? h('div', { class: 'bonus' }, icon('gift'),
+      h('span', null, `Nachrücker-Bonus: ${fmt.reward(offers[0].reward_type, offers[0].reward_value)}`,
+        offers.length > 1 ? ` (${offers.length} Plätze)` : ' – nur für diesen Platz!')) : null,
+    mine.length ? h('p', null, h('span', { class: 'pill info' }, `Angemeldet: ${mine.map(riderName).join(', ')}`)) : null,
+    action,
+  );
+}
+
+async function bookFlow(slot, remaining, btn) {
+  const boxes = remaining.map((r) => h('input', { type: 'checkbox', value: r.id, checked: remaining.length === 1 }));
+  const body = h('div', { class: 'stack' },
+    h('p', null, h('strong', null, slot.type_label), h('br'),
+      `${relDay(slot.starts_at)}, ${fmt.range(slot.starts_at, slot.ends_at)}`, h('br'),
+      `Preis: ${fmt.euro(slot.price_euro)}`),
+    remaining.length > 1
+      ? h('fieldset', null, h('legend', null, 'Wer reitet?'),
+          remaining.map((r, i) => h('label', { class: 'check' }, boxes[i], r.first_name)))
+      : h('p', null, `Für ${remaining[0].first_name}`),
+    h('p', { class: 'small' }, 'Kostenlos stornieren kannst du bis 24 Stunden vor Beginn.'),
+  );
+  const results = [];
+  const ok = await openDialog({
+    title: 'Stunde buchen',
+    body,
+    actions: [
+      { label: 'Abbrechen', class: 'ghost', value: false },
+      {
+        label: 'Stunde buchen', class: 'primary',
+        onClick: async () => {
+          const ids = boxes.filter((b) => b.checked).map((b) => b.value);
+          if (!ids.length) throw new Error('Bitte wähle mindestens ein Kind aus.');
+          for (const id of ids) {
+            const r = await rpc('family_book', { p_token: token, p_slot: slot.id, p_rider: id });
+            results.push({ id, ...r });
+          }
+          return true;
+        },
+      },
+    ],
+  });
+  if (ok !== true) { if (results.length) load(); return; }
+  await load();
+  const bonuses = results.flatMap((r) => [
+    r.last_minute_reward ? `${riderName(r.id)}: Nachrücker-Bonus – ${fmt.reward(r.last_minute_reward.reward_type, r.last_minute_reward.reward_value)}` : null,
+    r.loyalty_reward ? `${riderName(r.id)}: Deine volle Stempelkarte wird eingelöst – ${fmt.reward(r.loyalty_reward.reward_type, r.loyalty_reward.reward_value)}` : null,
+  ].filter(Boolean));
+  if (bonuses.length) {
+    await openDialog({
+      title: 'Gebucht – mit Bonus!',
+      body: h('div', { class: 'stack' }, bonuses.map((b) => h('div', { class: 'bonus' }, icon('gift'), b)),
+        h('p', { class: 'small' }, 'Kim löst den Bonus vor Ort für dich ein.')),
+      actions: [{ label: 'Super', class: 'primary' }],
+    });
+  } else toast(results.length > 1 ? 'Stunden gebucht.' : 'Stunde gebucht.');
+}
+
+// ---------------------------------------------------------------- Meine Stunden
+function viewBookings() {
+  const all = state.bookings || [];
+  const future = all.filter((b) => b.is_future);
+  const past = all.filter((b) => !b.is_future).reverse();
+  return [
+    h('h1', null, 'Meine Stunden'),
+    future.length ? future.map(bookingCard) : empty('Ihr habt gerade keine Stunden gebucht.'),
+    past.length ? [h('h2', { class: 'day-label' }, 'Vergangene Stunden (30 Tage)'), past.map(bookingCard)] : null,
+  ];
+}
+
+function bookingCard(b) {
+  const rewards = [
+    b.loyalty_reward ? h('div', { class: 'bonus' }, icon('gift'), `Stempelkarte wird eingelöst: ${fmt.reward(b.loyalty_reward.reward_type, b.loyalty_reward.reward_value)}`) : null,
+    b.last_minute_reward ? h('div', { class: 'bonus' }, icon('gift'), `Nachrücker-Bonus: ${fmt.reward(b.last_minute_reward.reward_type, b.last_minute_reward.reward_value)}`) : null,
+  ];
+  let status = null;
+  let actions = null;
+  if (b.is_future) {
+    if (b.status === 'storno_angefragt') {
+      status = h('span', { class: 'pill warn' }, 'Stornierung angefragt – Kim entscheidet');
+      actions = h('button', { class: 'small', type: 'button', onclick: (e) => withdraw(b, e.currentTarget) }, 'Anfrage zurückziehen');
+    } else if (b.can_cancel_free) {
+      actions = h('button', { class: 'danger small', type: 'button', onclick: (e) => cancel(b, e.currentTarget) }, 'Stunde stornieren');
+    } else {
+      actions = h('div', { class: 'stack', style: { gap: '6px' } },
+        h('button', { class: 'danger small', type: 'button', onclick: (e) => cancel(b, e.currentTarget) }, 'Stornierung anfragen'),
+        h('p', { class: 'small' }, 'Weniger als 24 Stunden vorher: Kim muss zustimmen, und für diese Stunde gibt es keinen Stempel.'));
+    }
+  } else {
+    status = {
+      war_da: h('span', { class: 'pill free' }, 'War da'),
+      war_nicht_da: h('span', { class: 'pill full' }, 'Nicht da gewesen'),
+      offen: h('span', { class: 'pill full' }, 'Teilnahme wird noch bestätigt'),
+    }[b.attendance];
+  }
+  return h('article', { class: 'card' },
+    h('div', { class: 'spread' },
+      h('div', { class: 'stack', style: { gap: '4px' } },
+        h('h3', null, `${b.rider_name} · ${b.type_label}`),
+        h('div', { class: 'meta' },
+          h('span', null, relDay(b.starts_at)),
+          h('span', { class: 'time' }, fmt.range(b.starts_at, b.ends_at)),
+          h('span', { class: 'price' }, fmt.euro(b.price_euro)),
+        ),
+      ),
+    ),
+    status ? h('p', null, status) : null,
+    rewards,
+    actions,
+  );
+}
+
+async function cancel(b, btn) {
+  const late = !b.can_cancel_free;
+  const ok = await confirmDialog(
+    late ? 'Stornierung anfragen' : 'Stunde stornieren',
+    late ? `Die Stunde von ${b.rider_name} beginnt in weniger als 24 Stunden. Kim muss die Stornierung bestätigen. Für diese Stunde gibt es keinen Stempel.`
+         : `Möchtest du die Stunde von ${b.rider_name} am ${fmt.when(b.starts_at)} stornieren?`,
+    late ? 'Stornierung anfragen' : 'Stunde stornieren', true);
+  if (!ok) return;
+  const res = await run(btn, () => rpc('family_cancel', { p_token: token, p_booking: b.id }));
+  if (res === 'storniert') toast('Stunde storniert.');
+  if (res === 'angefragt') toast('Anfrage an Kim gesendet.');
+  if (res) load();
+}
+
+async function withdraw(b, btn) {
+  const r = await run(btn, () => rpc('family_withdraw_cancel', { p_token: token, p_booking: b.id }), 'Anfrage zurückgezogen. Die Stunde bleibt gebucht.');
+  if (r !== undefined) load();
+}
+
+// ---------------------------------------------------------------- Stempelkarte
+function viewLoyalty() {
+  const cards = state.loyalty || [];
+  return [
+    h('h1', null, 'Stempelkarte'),
+    h('p', { class: 'muted' }, 'Einen Stempel gibt es, wenn Kim nach der Stunde bestätigt, dass ihr da wart. Geschwister sammeln gemeinsam.'),
+    cards.length ? cards.map(loyaltyCard) : empty('Gerade läuft keine Stempelkarten-Aktion.'),
+  ];
+}
+
+function loyaltyCard(c) {
+  const stamps = Array.from({ length: c.goal }, (_, i) => h('div', {
+    class: i < c.stamps ? 'stamp filled' : 'stamp',
+    'aria-hidden': 'true',
+  }, h('img', { src: 'assets/logo.png', alt: '' })));
+  return h('article', { class: 'card' },
+    h('div', { class: 'spread' },
+      h('div', null, h('h2', null, c.name),
+        h('p', { class: 'small' }, c.types ? `Gilt für: ${c.types.join(', ')}` : 'Gilt für alle Stunden')),
+      h('span', { class: 'pill info' }, `${c.stamps} von ${c.goal}`),
+    ),
+    h('div', { class: 'stamps', role: 'img', 'aria-label': `${c.stamps} von ${c.goal} Stempeln gesammelt` }, stamps),
+    h('p', null, 'Belohnung bei voller Karte: ', h('strong', null, fmt.reward(c.reward_type, c.reward_value))),
+    c.full ? h('div', { class: 'bonus' }, icon('gift'), 'Karte voll! Wird bei eurer nächsten gebuchten Stunde eingelöst.') : null,
+    c.pending_redemption ? h('div', { class: 'bonus' }, icon('gift'), 'Eure volle Karte wird bei einer gebuchten Stunde eingelöst – Kim hakt es vor Ort ab.') : null,
+  );
+}
+
+// ---------------------------------------------------------------- Terminwunsch
+function optionInputs(count = 3) {
+  const inputs = Array.from({ length: count }, () => h('input', { type: 'datetime-local', step: 900 }));
+  const node = h('div', { class: 'stack' }, inputs.map((inp, i) => field(`Termin ${i + 1}${i === 0 ? '' : ' (optional)'}`, inp)));
+  return { node, values: () => inputs.map((i) => fromLocalInput(i.value)).filter(Boolean) };
+}
+
+function viewWish() {
+  const open = (state.requests || []).find((r) => r.status === 'offen');
+  const closed = (state.requests || []).filter((r) => r.status !== 'offen');
+  return [
+    h('h1', null, 'Terminwunsch'),
+    open ? openWishCard(open) : wishForm(),
+    closed.length ? [h('h2', { class: 'day-label' }, 'Letzte Wünsche'), closed.map((r) => h('article', { class: 'card compact' },
+      h('div', { class: 'spread' }, h('strong', null, `${r.rider_name} · ${r.type_label}`),
+        r.status === 'angenommen' ? h('span', { class: 'pill free' }, 'Angenommen') : h('span', { class: 'pill full' }, 'Abgelehnt')),
+      r.booked_start ? h('p', { class: 'small' }, `Gebucht: ${fmt.when(r.booked_start)}`) : null,
+    ))] : null,
+  ];
+}
+
+function wishForm() {
+  if (!state.riders.length) return empty('Für eure Familie ist noch kein Kind eingetragen.');
+  const rider = h('select', null, state.riders.map((r) => h('option', { value: r.id }, r.first_name)));
+  const types = state.lesson_types || [];
+  const type = h('select', null, types.map((t) => h('option', { value: t.id }, `${t.label} (${fmt.euro(t.price_euro)})`)));
+  const durations = [30, 45, 60, 90, 120];
+  const duration = h('select', null, durations.map((d) => h('option', { value: d }, fmt.minutes(d))));
+  const syncDuration = () => {
+    const t = types.find((x) => x.id === type.value);
+    if (t) {
+      if (!durations.includes(t.duration_min)) duration.appendChild(h('option', { value: t.duration_min }, fmt.minutes(t.duration_min)));
+      duration.value = String(t.duration_min);
+    }
+  };
+  type.addEventListener('change', syncDuration);
+  syncDuration();
+  const opts = optionInputs(3);
+  const msg = h('textarea', { maxlength: 500, placeholder: 'z. B. „Am liebsten nachmittags"' });
+  const err = h('p', { class: 'error hidden', role: 'alert' });
+  const btn = h('button', { class: 'primary block', type: 'submit' }, 'Wunsch senden');
+  return h('form', {
+    id: 'wish-form', class: 'card',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.classList.add('hidden');
+      const options = opts.values();
+      if (!options.length) { err.textContent = 'Bitte mindestens einen Termin angeben.'; err.classList.remove('hidden'); return; }
+      btn.disabled = true;
+      try {
+        await rpc('family_create_request', {
+          p_token: token, p_rider: rider.value, p_lesson_type: type.value,
+          p_duration_min: Number(duration.value), p_options: options, p_message: msg.value || null,
+        });
+        toast('Wunsch an Kim gesendet.');
+        await load();
+      } catch (ex) { err.textContent = ex.message; err.classList.remove('hidden'); } finally { btn.disabled = false; }
+    },
+  },
+    h('p', null, 'Du hättest gern eine Stunde zu einer anderen Zeit? Nenne Kim bis zu drei Termine, die euch passen.'),
+    field('Wer reitet?', rider),
+    h('div', { class: 'two' }, field('Art der Stunde', type), field('Dauer', duration)),
+    opts.node,
+    field('Nachricht an Kim (optional)', msg),
+    err, btn,
+  );
+}
+
+function openWishCard(r) {
+  const lastP = last(r.proposals);
+  const ourTurn = lastP && lastP.by === 'owner';
+  const thread = h('div', { class: 'thread' }, (r.proposals || []).map((p) => h('div', { class: p.by === 'familie' ? 'bubble me' : 'bubble' },
+    h('p', { class: 'who' }, p.by === 'familie' ? 'Euer Vorschlag' : 'Kims Vorschlag'),
+    h('ul', null, p.options.map((o) => h('li', null, fmt.when(o)))),
+    p.message ? h('p', null, p.message) : null,
+  )));
+  const actions = ourTurn
+    ? h('div', { class: 'stack' },
+        lastP.options.map((o) => h('button', { class: 'primary block', type: 'button', onclick: (e) => respond(r, 'annehmen', e.currentTarget, o) }, `${fmt.when(o)} annehmen`)),
+        h('button', { class: 'block', type: 'button', onclick: () => counter(r) }, 'Andere Termine vorschlagen'),
+        h('button', { class: 'danger block', type: 'button', onclick: (e) => withdrawWish(r, e.currentTarget) }, 'Wunsch zurückziehen'))
+    : h('div', { class: 'stack' },
+        h('p', { class: 'pill warn' }, 'Wartet auf Antwort von Kim'),
+        h('button', { class: 'danger small', type: 'button', onclick: (e) => withdrawWish(r, e.currentTarget) }, 'Wunsch zurückziehen'));
+  return h('article', { class: 'card' },
+    h('h2', null, `${r.rider_name} · ${r.type_label}`),
+    h('p', { class: 'small' }, `Dauer: ${fmt.minutes(r.duration_min)}`),
+    thread,
+    actions,
+  );
+}
+
+async function respond(r, action, btn, chosen, options, message) {
+  const res = await run(btn, () => rpc('family_respond_request', {
+    p_token: token, p_request: r.id, p_action: action, p_chosen: chosen || null,
+    p_options: options || null, p_message: message || null,
+  }));
+  if (res) {
+    toast(action === 'annehmen' ? 'Termin angenommen und gebucht.' : action === 'ablehnen' ? 'Wunsch zurückgezogen.' : 'Vorschlag gesendet.');
+    load();
+  }
+  return res;
+}
+
+async function withdrawWish(r, btn) {
+  if (!(await confirmDialog('Wunsch zurückziehen', 'Möchtest du diesen Terminwunsch zurückziehen?', 'Wunsch zurückziehen', true))) return;
+  respond(r, 'ablehnen', btn);
+}
+
+function counter(r) {
+  const opts = optionInputs(3);
+  const msg = h('textarea', { maxlength: 500 });
+  openDialog({
+    title: 'Andere Termine vorschlagen',
+    body: h('div', { class: 'stack' }, opts.node, field('Nachricht (optional)', msg)),
+    actions: [
+      { label: 'Abbrechen', class: 'ghost' },
+      {
+        label: 'Vorschlag senden', class: 'primary',
+        onClick: async () => {
+          const options = opts.values();
+          if (!options.length) throw new Error('Bitte mindestens einen Termin angeben.');
+          await rpc('family_respond_request', { p_token: token, p_request: r.id, p_action: 'gegenvorschlag', p_options: options, p_message: msg.value || null });
+          toast('Vorschlag gesendet.');
+          load();
+          return true;
+        },
+      },
+    ],
+  });
+}
+
+// Minimal-Standardwert für Terminfelder: morgen 15:00
+export function defaultOptionTime() {
+  const d = new Date(Date.now() + 864e5); d.setHours(15, 0, 0, 0); return toLocalInput(d);
+}

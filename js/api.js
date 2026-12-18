@@ -1,0 +1,77 @@
+// Verbindung zur Datenbank: ausschließlich über die freigegebenen RPC-Funktionen
+const { supabaseUrl, supabaseKey } = window.SCHLOSSHOF_CONFIG;
+
+const MESSAGES = {
+  NICHT_ANGEMELDET: 'Bitte melde dich neu an.',
+  CODE_FALSCH: 'Name oder Code stimmt nicht. Bitte prüfe die Eingabe.',
+  ZU_VIELE_VERSUCHE: 'Zu viele Versuche. Bitte warte 15 Minuten.',
+  AUSGEBUCHT: 'Diese Stunde ist leider schon ausgebucht.',
+  SCHON_GEBUCHT: 'Dieses Kind ist für diese Stunde schon angemeldet.',
+  BUCHUNGSSCHLUSS: 'Buchen geht nur bis 8 Stunden vor Beginn.',
+  TERMIN_NICHT_GEFUNDEN: 'Diesen Termin gibt es nicht mehr.',
+  TERMIN_VORBEI: 'Dieser Termin hat schon begonnen.',
+  REITSCHUELER_NICHT_GEFUNDEN: 'Reitschüler nicht gefunden.',
+  BUCHUNG_NICHT_GEFUNDEN: 'Diese Buchung gibt es nicht mehr.',
+  WUNSCH_SCHON_OFFEN: 'Du hast schon einen offenen Terminwunsch.',
+  OPTIONEN_1_BIS_3: 'Bitte 1 bis 3 Termine angeben.',
+  OPTION_IN_VERGANGENHEIT: 'Ein Termin liegt in der Vergangenheit.',
+  OPTION_UNGUELTIG: 'Dieser Termin war nicht vorgeschlagen.',
+  ANDERE_SEITE_IST_DRAN: 'Die andere Seite ist gerade mit Antworten dran.',
+  WUNSCH_NICHT_OFFEN: 'Dieser Wunsch ist bereits abgeschlossen.',
+  WUNSCH_NICHT_GEFUNDEN: 'Wunsch nicht gefunden.',
+  STUNDENTYP_NICHT_GEFUNDEN: 'Stundentyp nicht gefunden.',
+  RABATT_UNGUELTIG: 'Dieser Rabatt-Wert ist nicht erlaubt.',
+  GOODIE_FEHLT: 'Bitte das Goodie eintragen.',
+  BELOHNUNG_UNGUELTIG: 'Bitte eine Belohnung wählen.',
+  FRAGE_NICHT_OFFEN: 'Diese Frage ist schon erledigt.',
+  KEINE_STORNO_ANFRAGE: 'Diese Storno-Anfrage gibt es nicht mehr.',
+  NICHTS_EINZULOESEN: 'Hier gibt es nichts (mehr) einzulösen.',
+  STUNDENTYP_SCHON_IN_ANDEREM_PROGRAMM: 'Ein Stundentyp gehört schon zu einem anderen aktiven Treueprogramm.',
+  KAPAZITAET_KLEINER_ALS_BUCHUNGEN: 'Es sind schon mehr Kinder angemeldet als Plätze.',
+  ENDE_VOR_BEGINN: 'Das Ende liegt vor dem Beginn.',
+  CODE_ZU_KURZ: 'Der neue Code braucht mindestens 8 Zeichen.',
+  WERT_UNGUELTIG: 'Ungültiger Wert.',
+  OFFLINE: 'Keine Internetverbindung. Bitte später noch einmal versuchen.',
+};
+
+export class ApiError extends Error {
+  constructor(code) {
+    super(MESSAGES[code] || 'Etwas ist schiefgelaufen. Bitte versuche es noch einmal.');
+    this.code = code;
+  }
+}
+
+let onUnauthorized = () => {};
+export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
+
+export async function rpc(name, params = {}) {
+  let res;
+  try {
+    res = await fetch(`${supabaseUrl}/rest/v1/rpc/${name}`, {
+      method: 'POST',
+      headers: { apikey: supabaseKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify(params),
+      cache: 'no-store',
+    });
+  } catch {
+    throw new ApiError('OFFLINE');
+  }
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = text; }
+  if (!res.ok) {
+    const code = data && data.message ? String(data.message) : 'UNBEKANNT';
+    if (code === 'NICHT_ANGEMELDET') onUnauthorized();
+    throw new ApiError(code);
+  }
+  if (data && typeof data === 'object' && data.error) throw new ApiError(data.error);
+  return data;
+}
+
+// Sitzungen (Token) im Gerät merken
+const KEY = (role) => `schlosshof.${role}.session`;
+export const session = {
+  get(role) { try { return JSON.parse(localStorage.getItem(KEY(role))); } catch { return null; } },
+  set(role, value) { localStorage.setItem(KEY(role), JSON.stringify(value)); },
+  clear(role) { localStorage.removeItem(KEY(role)); },
+};
