@@ -68,10 +68,18 @@ function renderLogin(message) {
   },
     h('h2', null, 'Anmelden'),
     field('Vorname deines Kindes oder Familienname', name),
-    field('Persönlicher Code', code, 'Den Code bekommst du von Kim.'),
+    field('Persönlicher Code', code, 'Den Code hast du bei der Anmeldung bekommen.'),
     err,
     btn,
   );
+  loginShell(form, h('div', { class: 'card' },
+    h('h2', null, 'Neu hier?'),
+    h('p', { class: 'muted' }, 'Meldet eure Familie an. Kim schaltet euch dann frei.'),
+    h('button', { type: 'button', class: 'block', onclick: () => renderRegister() }, 'Familie anmelden'),
+  ));
+}
+
+function loginShell(...cards) {
   clear(root, h('div', { class: 'login' },
     h('div', { class: 'hero', role: 'img', 'aria-label': 'Pferde auf der Koppel am Schlosshof' }),
     h('div', { class: 'panel' },
@@ -79,13 +87,109 @@ function renderLogin(message) {
         h('img', { src: 'assets/logo.png', alt: 'Logo Schlosshof' }),
         h('div', null, h('h1', null, 'Reitstunden'), h('p', null, 'Schlosshof Holzgerlingen')),
       ),
-      form,
+      ...cards,
+    ),
+  ));
+  window.scrollTo(0, 0);
+}
+
+// ---------------------------------------------------------------- Selbst-Anmeldung
+function renderRegister() {
+  const famName = h('input', { autocomplete: 'family-name', required: true, maxlength: 60 });
+  const kids = h('div', { class: 'kids' });
+  const note = h('textarea', { maxlength: 300, rows: 3 });
+  const err = h('p', { class: 'error hidden', role: 'alert' });
+  const btn = h('button', { class: 'primary block', type: 'submit' }, 'Anmeldung absenden');
+  const thisYear = new Date().getFullYear();
+
+  const addKid = () => {
+    if (kids.children.length >= 6) return;
+    const first = h('input', { autocomplete: 'off', required: true, maxlength: 40, 'data-kid': 'name' });
+    const year = h('input', {
+      type: 'number', inputmode: 'numeric', required: true, min: thisYear - 99, max: thisYear, 'data-kid': 'year',
+    });
+    const n = kids.children.length + 1;
+    const row = h('fieldset', { class: 'kid' },
+      h('legend', null, `Kind ${n}`),
+      field('Vorname', first),
+      field('Geburtsjahr', year, 'Daraus berechnen wir das Alter – kein genaues Geburtsdatum nötig.'),
+      n > 1 ? h('button', { type: 'button', class: 'ghost small', onclick: () => { row.remove(); renumber(); } }, 'Entfernen') : null,
+    );
+    kids.append(row);
+    addBtn.hidden = kids.children.length >= 6;
+  };
+  const renumber = () => {
+    [...kids.children].forEach((r, i) => { r.querySelector('legend').textContent = `Kind ${i + 1}`; });
+    addBtn.hidden = kids.children.length >= 6;
+  };
+  const addBtn = h('button', { type: 'button', class: '', onclick: addKid }, '+ Weiteres Kind');
+  addKid();
+
+  const form = h('form', {
+    class: 'card',
+    onsubmit: async (e) => {
+      e.preventDefault();
+      err.classList.add('hidden');
+      const riders = [...kids.children].map((r) => ({
+        first_name: r.querySelector('[data-kid=name]').value.trim(),
+        birth_year: r.querySelector('[data-kid=year]').value.trim(),
+      }));
+      btn.disabled = true;
+      try {
+        const res = await rpc('family_register', { p_family_name: famName.value, p_riders: riders, p_note: note.value });
+        token = res.token;
+        session.set('family', { token: res.token, name: res.name });
+        await openDialog({
+          title: 'Angemeldet!',
+          dismissable: false,
+          body: h('div', { class: 'stack' },
+            h('p', null, 'Das ist euer persönlicher Code. Bitte notiert ihn – ihr braucht ihn, um euch auf einem anderen Handy anzumelden:'),
+            h('p', { class: 'code' }, res.code),
+            h('p', { class: 'muted' }, 'Zum Anmelden: Vorname eines Kindes oder Familienname + dieser Code.'),
+          ),
+          actions: [{ label: 'Notiert', value: true, class: 'primary' }],
+        });
+        await load();
+      } catch (ex) {
+        err.textContent = ex.message;
+        err.classList.remove('hidden');
+      } finally { btn.disabled = false; }
+    },
+  },
+    h('h2', null, 'Familie anmelden'),
+    field('Familienname', famName),
+    kids,
+    addBtn,
+    field('Nachricht an Kim (freiwillig)', note, 'Z. B. wer ihr seid oder wie Kim euch erreicht.'),
+    h('p', { class: 'muted small' }, 'Wir speichern nur Familienname, Vornamen und Geburtsjahre – nur für die Reitstunden-Planung. Ihr könnt Kim jederzeit bitten, alles zu löschen.'),
+    err,
+    btn,
+    h('button', { type: 'button', class: 'ghost block', onclick: () => renderLogin() }, 'Zurück zur Anmeldung'),
+  );
+  loginShell(form);
+}
+
+function renderPending() {
+  clear(root, h('div', { class: 'app' },
+    h('header', { class: 'topbar' },
+      h('img', { src: 'assets/logo.png', alt: '' }),
+      h('div', { class: 'title' }, h('strong', null, 'Schlosshof Reitstunden'), h('span', null, state.family.name)),
+      h('button', { type: 'button', onclick: logout }, 'Abmelden'),
+    ),
+    h('main', null,
+      h('div', { class: 'card' },
+        h('h2', null, 'Fast geschafft!'),
+        h('p', null, 'Eure Anmeldung ist bei Kim angekommen. Sobald sie euch freischaltet, seht ihr hier die freien Termine und könnt buchen.'),
+        h('p', { class: 'muted' }, 'Angemeldet: ' + state.riders.map((r) => `${r.first_name}${r.age != null ? ` (${r.age})` : ''}`).join(', ')),
+        h('button', { type: 'button', class: '', onclick: () => load() }, 'Nachsehen, ob freigeschaltet'),
+      ),
     ),
   ));
 }
 
 // ---------------------------------------------------------------- Rahmen
 function render() {
+  if (state.pending) { renderPending(); return; }
   const y = window.scrollY;
   const openWish = (state.requests || []).find((r) => r.status === 'offen');
   const wishWaiting = openWish && last(openWish.proposals)?.by === 'owner';

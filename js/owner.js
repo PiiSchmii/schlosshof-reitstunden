@@ -40,9 +40,12 @@ async function load() {
   if (loading) return;
   loading = true;
   try {
-    state = await rpc('owner_state', {
-      p_token: token, p_from: weekStart.toISOString(), p_to: addDays(weekStart, 7).toISOString(),
-    });
+    const [s, pending] = await Promise.all([
+      rpc('owner_state', { p_token: token, p_from: weekStart.toISOString(), p_to: addDays(weekStart, 7).toISOString() }),
+      rpc('owner_pending_families', { p_token: token }),
+    ]);
+    state = s;
+    state.pending = pending || [];
     render();
     askLastMinute();
   } catch (e) {
@@ -80,7 +83,7 @@ function renderLogin(message) {
 // ---------------------------------------------------------------- Rahmen
 function taskCount() {
   const t = state.tasks;
-  return t.last_minute_questions.length + t.cancel_requests.length + t.attendance.length
+  return state.pending.length + t.last_minute_questions.length + t.cancel_requests.length + t.attendance.length
     + t.requests.filter((r) => r.last_by === 'familie').length + t.redemptions.length;
 }
 
@@ -123,6 +126,8 @@ function viewTasks() {
   const waitingRequests = t.requests.filter((r) => r.last_by === 'owner');
   const full = fullCards();
   const sections = [];
+
+  if (state.pending.length) sections.push(section('Neue Anmeldungen', state.pending.map(pendingCard)));
 
   if (t.last_minute_questions.length) sections.push(section('Platz frei geworden', t.last_minute_questions.map((q) => h('article', { class: 'card highlight' },
     h('h3', null, `${q.type_label} · ${relDay(q.starts_at)}, ${fmt.time(q.starts_at)} Uhr`),
@@ -525,7 +530,8 @@ function familyCard(f) {
     return p ? `${p.name}: ${l.stamps}/${p.stamp_goal}` : null;
   }).filter(Boolean);
   return h('article', { class: f.active ? 'card' : 'card cancelled' },
-    h('div', { class: 'spread' }, h('h2', null, f.display_name), f.active ? null : h('span', { class: 'pill full' }, 'Deaktiviert')),
+    h('div', { class: 'spread' }, h('h2', null, f.display_name), f.active ? null : h('span', { class: 'pill full' }, 'Deaktiviert'),
+      state.pending.some((p) => p.id === f.id) ? h('span', { class: 'pill' }, 'Wartet auf Freigabe') : null),
     h('div', { class: 'row' }, h('span', { class: 'code', 'aria-label': `Code ${f.code.split('').join(' ')}` }, f.code),
       h('button', { class: 'small', type: 'button', onclick: () => copy(shareText(f), 'Text kopiert – jetzt z. B. in WhatsApp einfügen.') }, 'Text zum Weiterschicken kopieren')),
     h('div', { class: 'people' },
@@ -638,7 +644,7 @@ function viewSettings() {
     section('Stundentypen & Preise', [
       state.lesson_types.map((t) => h('article', { class: t.active ? 'card compact' : 'card compact cancelled' },
         h('div', { class: 'spread' },
-          h('div', null, h('strong', null, t.label), h('p', { class: 'small' }, `${fmt.minutes(t.default_duration_min)} · ${t.default_capacity} ${t.default_capacity === 1 ? 'Platz' : 'Plätze'} ·${fmt.euro(t.default_price_euro)}${t.active ? '' : ' · ausgeblendet'}`)),
+          h('div', null, h('strong', null, t.label), h('p', { class: 'small' }, `${fmt.minutes(t.default_duration_min)} · ${t.default_capacity} ${t.default_capacity === 1 ? 'Platz' : 'Plätze'} · ${fmt.euro(t.default_price_euro)}${t.active ? '' : ' · ausgeblendet'}`)),
           h('button', { class: 'small ghost', type: 'button', onclick: () => typeDialog(t) }, 'Bearbeiten')))),
       h('button', { type: 'button', onclick: () => typeDialog() }, 'Stundentyp anlegen'),
     ]),
@@ -668,9 +674,10 @@ function viewSettings() {
           h('button', { class: 'small danger', type: 'button', onclick: () => endSeriesDialog(s) }, 'Serie beenden'))))
         : h('p', { class: 'small' }, 'Keine laufenden Serien. Neue Serien legst du im Kalender an.'),
     ]),
+    section('Benachrichtigungen', [pushControls()]),
     section('Zugang', [
       h('div', { class: 'row' },
-        h('button', { type: 'button', onclick: () => copy(familyLink(), 'Familien-Link kopiert.') }, 'Familien-Link kopieren'),
+        h('button', { type: 'button', onclick: () => copy(inviteText(), 'Einladung kopiert – jetzt z. B. in WhatsApp einfügen.') }, 'Einladungstext kopieren'),
         h('button', { type: 'button', onclick: changeCodeDialog }, 'Meinen Code ändern'),
         h('button', { class: 'danger', type: 'button', onclick: logout }, 'Abmelden')),
     ]),
@@ -792,4 +799,91 @@ async function logout() {
   if (!(await confirmDialog('Abmelden', 'Auf diesem Gerät abmelden?', 'Abmelden'))) return;
   try { await rpc('logout', { p_token: token }); } catch { /* egal */ }
   session.clear('owner'); token = null; state = null; renderLogin();
+}
+
+// ---------------------------------------------------------------- Selbst-Anmeldungen
+function inviteText() {
+  return `Hallo! Hier könnt ihr eure Reitstunden am Schlosshof buchen:\n${familyLink()}\n\nBeim ersten Mal auf „Familie anlegen" tippen und eure Kinder eintragen – ich schalte euch dann frei.\n\nTipp: Seite öffnen und „Zum Startbildschirm hinzufügen" wählen, dann habt ihr die App immer dabei.`;
+}
+
+function pendingCard(p) {
+  return h('article', { class: 'card highlight' },
+    h('h3', null, p.display_name),
+    h('p', null, p.riders.map((r) => `${r.first_name}${r.age != null ? ` (${r.age} J.)` : ''}`).join(', ')),
+    p.note ? h('p', { class: 'small' }, `Nachricht: ${p.note}`) : null,
+    h('p', { class: 'small' }, `Angemeldet ${relDay(p.created_at)}, ${fmt.time(p.created_at)} Uhr`),
+    h('div', { class: 'row' },
+      h('button', { class: 'primary', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_approve_family', { p_token: token, p_family: p.id }), `${p.display_name} ist freigeschaltet.`) }, 'Freischalten'),
+      h('button', { class: 'danger', type: 'button', onclick: async (e) => {
+        if (await confirmDialog('Anmeldung ablehnen', `Die Anmeldung von „${p.display_name}" ablehnen? Die Daten werden gelöscht.`, 'Ablehnen und löschen', true)) {
+          act(e.currentTarget, () => rpc('owner_delete_family', { p_token: token, p_family: p.id }), 'Anmeldung abgelehnt und gelöscht.');
+        }
+      } }, 'Ablehnen')),
+  );
+}
+
+// ---------------------------------------------------------------- Push-Benachrichtigungen
+function b64urlToBytes(s) {
+  const pad = '='.repeat((4 - (s.length % 4)) % 4);
+  const raw = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+}
+
+function pushControls() {
+  const status = h('p', { class: 'small' }, 'Wird geprüft …');
+  const onBtn = h('button', { class: 'primary', type: 'button' }, 'Auf diesem Gerät einschalten');
+  const offBtn = h('button', { class: 'ghost', type: 'button' }, 'Auf diesem Gerät ausschalten');
+  const testHint = h('p', { class: 'small' }, 'Du bekommst eine Nachricht bei neuen Buchungen, Stornierungen, Storno-Anfragen, Terminwünschen und neuen Anmeldungen.');
+  onBtn.hidden = true; offBtn.hidden = true;
+  const box = h('div', { class: 'stack' }, status, h('div', { class: 'row' }, onBtn, offBtn), testHint);
+
+  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+  const registration = () => navigator.serviceWorker.getRegistration();
+
+  const refresh = async () => {
+    onBtn.hidden = true; offBtn.hidden = true;
+    if (location.protocol !== 'https:') { status.textContent = 'Benachrichtigungen gehen nur in der veröffentlichten App.'; return; }
+    if (!supported) {
+      status.textContent = isIos && !standalone
+        ? 'Auf dem iPhone: Diese Seite zuerst über „Teilen → Zum Home-Bildschirm" installieren, dann die App vom Home-Bildschirm öffnen und hier einschalten.'
+        : 'Dieser Browser unterstützt keine Benachrichtigungen.';
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      status.textContent = 'Benachrichtigungen sind für diese Seite blockiert. Bitte in den Einstellungen des Handys/Browsers erlauben.';
+      return;
+    }
+    const reg = await registration();
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (sub) { status.textContent = '✓ Auf diesem Gerät eingeschaltet.'; offBtn.hidden = false; } else { status.textContent = 'Auf diesem Gerät aus.'; onBtn.hidden = false; }
+  };
+
+  onBtn.addEventListener('click', () => run(onBtn, async () => {
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') throw new Error('Ohne deine Erlaubnis kann die App keine Benachrichtigungen zeigen.');
+    const cfg = await rpc('owner_push_config', { p_token: token });
+    if (!cfg || !cfg.public_key) throw new Error('Der Benachrichtigungs-Dienst ist noch nicht bereit.');
+    const reg = (await registration()) || await navigator.serviceWorker.register('sw.js');
+    await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(cfg.public_key) });
+    const j = sub.toJSON();
+    await rpc('owner_save_push_subscription', { p_token: token, p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+    await refresh();
+  }, 'Benachrichtigungen sind eingeschaltet.'));
+
+  offBtn.addEventListener('click', () => run(offBtn, async () => {
+    const reg = await registration();
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (sub) {
+      await rpc('owner_remove_push_subscription', { p_token: token, p_endpoint: sub.endpoint });
+      await sub.unsubscribe();
+    }
+    await refresh();
+  }, 'Benachrichtigungen auf diesem Gerät ausgeschaltet.'));
+
+  refresh().catch(() => { status.textContent = 'Status konnte nicht geprüft werden.'; });
+  return box;
 }

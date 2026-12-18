@@ -32,6 +32,11 @@ const MESSAGES = {
   CODE_ZU_KURZ: 'Der neue Code braucht mindestens 8 Zeichen.',
   WERT_UNGUELTIG: 'Ungültiger Wert.',
   OFFLINE: 'Keine Internetverbindung. Bitte später noch einmal versuchen.',
+  NICHT_FREIGEGEBEN: 'Euer Zugang ist noch nicht freigeschaltet. Kim meldet sich.',
+  ZU_VIELE_ANMELDUNGEN: 'Gerade sind sehr viele Anmeldungen offen. Bitte später noch einmal versuchen oder Kim direkt fragen.',
+  NAME_UNGUELTIG: 'Bitte einen Familiennamen eingeben (2 bis 60 Zeichen).',
+  KINDER_UNGUELTIG: 'Bitte für jedes Kind Vorname und Geburtsjahr (vierstellig) eingeben.',
+  UNGUELTIG: 'Ungültige Eingabe.',
 };
 
 export class ApiError extends Error {
