@@ -242,3 +242,6 @@ dialog .dlg-actions { display: flex; gap: 10px; justify-content: flex-end; flex-
 
 .loading { display: grid; place-items: center; min-height: 60vh; color: var(--ink-soft); }
 .week-nav { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; text-align: center; font-weight: 700; }
+
+ul.plain { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+button.block { white-space: normal; }
