@@ -1,9 +1,10 @@
 // Familien-Ansicht: freie Termine, buchen, stornieren, Stempelkarte, Terminwünsche
 import { rpc, session, setUnauthorizedHandler } from './api.js';
 import {
-  h, clear, icon, fmt, relDay, groupByDay, toast, openDialog, confirmDialog, run, field, empty,
+  LOGO, h, clear, icon, fmt, relDay, groupByDay, toast, openDialog, confirmDialog, run, field, empty,
   toLocalInput, fromLocalInput, priceWithRewards,
 } from './ui.js';
+import { calendarView, dayList, savedView, saveView, startOfDay } from './calendar.js';
 
 let root;
 let token = null;
@@ -85,7 +86,7 @@ function loginShell(...cards) {
     h('div', { class: 'hero', role: 'img', 'aria-label': 'Pferde auf der Koppel am Schlosshof' }),
     h('div', { class: 'panel' },
       h('div', { class: 'brand' },
-        h('img', { src: 'assets/logo.png', alt: 'Logo Schlosshof' }),
+        h('img', { src: LOGO, alt: 'Logo Schlosshof' }),
         h('div', null, h('h1', null, 'Reitstunden'), h('p', null, 'Schlosshof Holzgerlingen')),
       ),
       ...cards,
@@ -174,7 +175,7 @@ function renderRegister() {
 function renderPending() {
   clear(root, h('div', { class: 'app' },
     h('header', { class: 'topbar' },
-      h('img', { src: 'assets/logo.png', alt: '' }),
+      h('img', { src: LOGO, alt: '' }),
       h('div', { class: 'title' }, h('strong', null, 'Schlosshof Reitstunden'), h('span', null, state.family.name)),
       h('button', { type: 'button', onclick: logout }, 'Abmelden'),
     ),
@@ -210,7 +211,7 @@ function render() {
 
   clear(root, h('div', { class: 'app' },
     h('header', { class: 'topbar' },
-      h('img', { src: 'assets/logo.png', alt: '' }),
+      h('img', { src: LOGO, alt: '' }),
       h('div', { class: 'title' }, h('strong', null, 'Schlosshof Reitstunden'), h('span', null, state.family.name)),
       h('button', { type: 'button', onclick: logout }, 'Abmelden'),
     ),
@@ -277,19 +278,45 @@ function announceFreed() {
   });
 }
 
-// ---------------------------------------------------------------- Termine
-function viewSlots() {
-  const slots = state.slots || [];
-  const head = h('div', { class: 'section-head' },
-    h('h1', null, 'Freie Termine'),
-  );
-  if (!state.riders.length) return [head, empty('In eurem Konto ist noch niemand zum Reiten eingetragen. Bitte sag Kim Bescheid.')];
-  if (!slots.length) return [head, empty('Gerade sind keine Termine eingestellt. Schau bald wieder vorbei!')];
+// ---------------------------------------------------------------- Termine (Kalender)
+const CAL_KEY = 'schlosshof.family.calView';
+const cal = { view: savedView(CAL_KEY, 'monat'), cursor: startOfDay(new Date()), selected: startOfDay(new Date()) };
 
-  return [head, groupByDay(slots, (s) => s.starts_at).map((g) => h('section', { class: 'stack' },
-    h('h2', { class: 'day-label' }, relDay(g.date)),
-    g.items.map(slotCard),
-  ))];
+function calItems() {
+  const slots = state.slots || [];
+  const ids = new Set(slots.map((s) => s.id));
+  const items = slots.map((s) => ({
+    id: s.id, start: s.starts_at, end: s.ends_at, kind: 'slot', ref: s,
+    title: s.type_label,
+    color: (s.my_rider_ids || []).length ? 'mine' : (s.free > 0 && s.bookable ? 'free' : 'full'),
+  }));
+  // Eigene Stunden, die nicht (mehr) in der Liste der freien Termine stehen (z. B. Terminwunsch, vergangen)
+  const extra = new Map();
+  (state.bookings || []).filter((b) => b.status !== 'storniert' && !ids.has(b.slot_id)).forEach((b) => {
+    if (!extra.has(b.slot_id)) extra.set(b.slot_id, { id: b.slot_id, start: b.starts_at, end: b.ends_at, kind: 'own', title: b.type_label, color: 'mine', refs: [] });
+    extra.get(b.slot_id).refs.push(b);
+  });
+  return items.concat([...extra.values()]);
+}
+
+function calDetail(it) {
+  const mineBookings = (state.bookings || []).filter((b) => b.slot_id === it.id && b.status !== 'storniert');
+  if (it.kind === 'own') return mineBookings.map(bookingCard);
+  return [slotCard(it.ref), mineBookings.map(bookingCard)];
+}
+
+function viewSlots() {
+  const head = h('div', { class: 'section-head' }, h('h1', null, 'Termine'));
+  if (!state.riders.length) return [head, empty('In eurem Konto ist noch niemand zum Reiten eingetragen. Bitte sag Kim Bescheid.')];
+  const items = calItems();
+  return [head,
+    items.length ? null : h('p', { class: 'muted' }, 'Gerade sind keine Termine eingestellt. Schau bald wieder vorbei!'),
+    calendarView({
+      items, view: cal.view, cursor: cal.cursor, selected: cal.selected,
+      legend: [{ color: 'free', label: 'frei' }, { color: 'full', label: 'ausgebucht' }, { color: 'mine', label: 'von euch gebucht' }],
+      onChange: (next) => { Object.assign(cal, next); saveView(CAL_KEY, cal.view); render(); },
+      dayDetail: (date, list) => dayList(list, calDetail),
+    })];
 }
 
 function slotCard(s) {
@@ -643,7 +670,7 @@ function loyaltyCard(c) {
   const stamps = Array.from({ length: c.goal }, (_, i) => h('div', {
     class: i < c.stamps ? 'stamp filled' : 'stamp',
     'aria-hidden': 'true',
-  }, h('img', { src: 'assets/logo.png', alt: '' })));
+  }, h('img', { src: LOGO, alt: '' })));
   return h('article', { class: 'card' },
     h('div', { class: 'spread' },
       h('div', null, h('h2', null, c.name),

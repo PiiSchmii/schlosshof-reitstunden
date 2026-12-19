@@ -1,5 +1,8 @@
 // Kleine UI-Helfer. Daten werden IMMER als Text eingesetzt (nie als HTML) – Schutz vor Code-Einschleusung.
 
+// Logo-Pfad relativ zu dieser Datei – stimmt in der Familien-App (…/) und in der Verwaltung (…/verwaltung/)
+export const LOGO = new URL('../assets/logo.png', import.meta.url).href;
+
 export function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   if (attrs) {
@@ -191,7 +194,7 @@ export function field(labelText, input, hint) {
 }
 
 export function empty(text) {
-  return h('div', { class: 'empty' }, h('img', { src: 'assets/logo.png', alt: '' }), h('p', null, text));
+  return h('div', { class: 'empty' }, h('img', { src: LOGO, alt: '' }), h('p', null, text));
 }
 
 export const ALLOWED_DISCOUNTS = [

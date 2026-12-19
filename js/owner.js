@@ -1,9 +1,10 @@
 // Owner-Ansicht (Kim / Pia): Aufgaben, Kalender, Familien, Einstellungen
 import { rpc, session, setUnauthorizedHandler } from './api.js';
 import {
-  h, clear, icon, fmt, relDay, groupByDay, toast, openDialog, confirmDialog, run, field, empty,
+  LOGO, h, clear, icon, fmt, relDay, groupByDay, toast, openDialog, confirmDialog, run, field, empty,
   toLocalInput, fromLocalInput, ALLOWED_DISCOUNTS, priceWithRewards, priceLine,
 } from './ui.js';
+import { calendarView, dayList, rangeOf, savedView, saveView, startOfDay } from './calendar.js';
 
 let root;
 let token = null;
@@ -11,7 +12,10 @@ let state = null;
 let tab = 'aufgaben';
 let taskView = 'offen';
 let settingsCat = null;
-let weekStart = mondayOf(new Date());
+// Kalender: gewählte Ansicht (Tag/Woche/Monat/Jahr), angezeigtes und ausgewähltes Datum
+const OCAL_KEY = 'schlosshof.owner.calView';
+const ocal = { view: savedView(OCAL_KEY, 'monat'), cursor: startOfDay(new Date()), selected: startOfDay(new Date()) };
+const ocalRange = () => rangeOf(ocal.view, ocal.cursor);
 let loading = false;
 let openSlots = new Set();
 const askedQuestions = new Set();
@@ -44,7 +48,7 @@ async function load() {
   loading = true;
   try {
     const [s, pending, prices, cards, done] = await Promise.all([
-      rpc('owner_state', { p_token: token, p_from: weekStart.toISOString(), p_to: addDays(weekStart, 7).toISOString() }),
+      rpc('owner_state', { p_token: token, p_from: ocalRange().from.toISOString(), p_to: ocalRange().to.toISOString() }),
       rpc('owner_pending_families', { p_token: token }),
       rpc('owner_price_info', { p_token: token }),
       rpc('owner_cards_state', { p_token: token }),
@@ -74,7 +78,7 @@ function renderLogin(message) {
   clear(root, h('div', { class: 'login' },
     h('div', { class: 'hero', role: 'img', 'aria-label': 'Pferde auf der Koppel am Schlosshof' }),
     h('div', { class: 'panel' },
-      h('div', { class: 'brand' }, h('img', { src: 'assets/logo.png', alt: 'Logo Schlosshof' }),
+      h('div', { class: 'brand' }, h('img', { src: LOGO, alt: 'Logo Schlosshof' }),
         h('div', null, h('h1', null, 'Verwaltung'), h('p', null, 'Schlosshof Reitstunden'))),
       h('form', {
         class: 'card',
@@ -234,7 +238,7 @@ function render() {
   const content = { aufgaben: viewTasks, kalender: viewCalendar, familien: viewFamilies, einstellungen: viewSettings }[tab]();
   clear(root, h('div', { class: 'app' },
     h('header', { class: 'topbar' },
-      h('img', { src: 'assets/logo.png', alt: '' }),
+      h('img', { src: LOGO, alt: '' }),
       h('div', { class: 'title' }, h('strong', null, 'Reitstunden-Verwaltung'), h('span', null, `Angemeldet: ${state.me}`)),
       h('button', { type: 'button', onclick: () => load() }, 'Aktualisieren'),
     ),
@@ -527,23 +531,31 @@ function counterDialog(r) {
 
 // ---------------------------------------------------------------- Kalender
 function viewCalendar() {
-  const end = addDays(weekStart, 6);
-  const nav = h('div', { class: 'week-nav' },
-    h('button', { class: 'small', type: 'button', 'aria-label': 'Vorige Woche', onclick: () => { weekStart = addDays(weekStart, -7); load(); } }, '‹'),
-    h('span', null, `${fmt.short(weekStart)} – ${fmt.short(end)}`),
-    h('button', { class: 'small', type: 'button', 'aria-label': 'Nächste Woche', onclick: () => { weekStart = addDays(weekStart, 7); load(); } }, '›'),
-  );
-  const slots = state.slots || [];
+  const items = (state.slots || []).map((s) => ({
+    id: s.id, start: s.starts_at, end: s.ends_at, ref: s,
+    title: `${s.type_label} (${s.taken}/${s.capacity})`,
+    color: s.cancelled_at ? 'off' : (s.taken >= s.capacity ? 'full' : 'free'),
+  }));
   return [
-    h('div', { class: 'section-head' }, h('h1', null, 'Kalender'),
-      h('button', { class: 'ghost small', type: 'button', onclick: () => { weekStart = mondayOf(new Date()); load(); } }, 'Diese Woche')),
-    nav,
+    h('div', { class: 'section-head' }, h('h1', null, 'Kalender')),
     h('div', { class: 'row' },
-      h('button', { class: 'primary', type: 'button', onclick: () => slotDialog() }, 'Termin anlegen'),
+      h('button', { class: 'primary', type: 'button', onclick: () => slotDialog(null, ocal.selected) }, 'Termin anlegen'),
       h('button', { type: 'button', onclick: () => seriesDialog() }, 'Wiederkehrend anlegen')),
-    slots.length ? groupByDay(slots, (s) => s.starts_at).map((g) => h('section', { class: 'stack' },
-      h('h2', { class: 'day-label' }, relDay(g.date)), g.items.map(ownerSlotCard)))
-      : empty('In dieser Woche sind keine Termine eingetragen.'),
+    calendarView({
+      items, view: ocal.view, cursor: ocal.cursor, selected: ocal.selected,
+      legend: [{ color: 'free', label: 'Plätze frei' }, { color: 'full', label: 'ausgebucht' }, { color: 'off', label: 'abgesagt' }],
+      onChange: (next) => {
+        const before = ocalRange();
+        Object.assign(ocal, next); saveView(OCAL_KEY, ocal.view);
+        const after = ocalRange();
+        if (before.from.getTime() !== after.from.getTime() || before.to.getTime() !== after.to.getTime()) load(); else render();
+      },
+      dayDetail: (date, list) => [
+        dayList(list, (it) => ownerSlotCard(it.ref)),
+        h('button', { class: 'block', type: 'button', onclick: () => slotDialog(null, date) },
+          `+ Termin am ${date.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' })} anlegen`),
+      ],
+    }),
   ];
 }
 
@@ -636,9 +648,11 @@ function typeSelect(selected, onlyActive = true) {
 }
 const typeById = (id) => state.lesson_types.find((t) => t.id === id);
 
-function slotDialog(s) {
+function slotDialog(s, onDate) {
   const type = typeSelect(s ? s.lesson_type_id : state.lesson_types.find((t) => t.active)?.id);
-  const defStart = new Date(); defStart.setDate(defStart.getDate() + 1); defStart.setHours(10, 0, 0, 0);
+  const defStart = onDate ? new Date(onDate) : new Date();
+  if (!onDate) defStart.setDate(defStart.getDate() + 1);
+  defStart.setHours(10, 0, 0, 0);
   const start = h('input', { type: 'datetime-local', step: 900, value: toLocalInput(s ? s.starts_at : defStart) });
   const endIn = h('input', { type: 'datetime-local', step: 900 });
   const cap = h('input', { type: 'number', min: 1, max: 50, inputmode: 'numeric' });
@@ -676,7 +690,7 @@ function slotDialog(s) {
             p_note: note.value || null,
           });
           toast(s ? 'Termin gespeichert.' : 'Termin angelegt – er ist sofort buchbar.');
-          weekStart = mondayOf(new Date(start.value));
+          ocal.cursor = startOfDay(new Date(start.value)); ocal.selected = ocal.cursor;
           load();
         },
       },
