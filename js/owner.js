@@ -146,6 +146,83 @@ function adjustCardDialog(c) {
   });
 }
 
+// Ersparnis einer Karte (Vergleichspreis von Kim oder automatisch Anzahl × Stundenpreis)
+const normalOf = (p) => (p.normal_price_euro != null ? Number(p.normal_price_euro) : (p.auto_normal_euro != null ? Number(p.auto_normal_euro) : null));
+const savingText = (p) => {
+  const n = normalOf(p);
+  return n != null && n > Number(p.price_euro) ? ` (statt ${fmt.euro(n)}, spart ${fmt.euro(n - Number(p.price_euro))})` : '';
+};
+// Passende, bezahlte Karte mit freier Stunde für eine Person und einen Stundentyp
+const usableCardFor = (riderId, typeId) => state.cardInfo.cards.find((c) => c.rider_id === riderId && c.lesson_type_id === typeId && c.paid_at && c.summary.available > 0);
+
+function ownerCreateCardDialog(f) {
+  const products = state.cardInfo.products.filter((p) => p.active);
+  const prod = h('select', null, products.map((p) => h('option', { value: p.id }, `${p.label} – ${fmt.euro(p.price_euro)}`)));
+  const rider = h('select', null, f.riders.filter((r) => r.active).map((r) => h('option', { value: r.id }, r.first_name)));
+  const paid = h('input', { type: 'checkbox', checked: true });
+  const bookNow = h('input', { type: 'checkbox', checked: true });
+  openDialog({
+    title: `Reitstundenkarte – ${f.display_name}`,
+    body: h('div', { class: 'form-grid' }, field('Karte', prod), field('Für', rider),
+      h('label', { class: 'check' }, paid, 'Ist schon bezahlt'),
+      h('label', { class: 'check' }, bookNow, 'Danach gleich die ausgemachten Termine eintragen'),
+      h('p', { class: 'small' }, 'Ohne Haken bei „bezahlt“ erscheint die Karte unter Aufgaben zum Bestätigen.')),
+    actions: [
+      { label: 'Abbrechen', class: 'ghost' },
+      {
+        label: 'Anlegen', class: 'primary',
+        onClick: async () => {
+          const id = await rpc('owner_create_card', { p_token: token, p_product: prod.value, p_rider: rider.value, p_paid: paid.checked });
+          toast('Karte angelegt.');
+          await load();
+          const c = state.cardInfo.cards.find((x) => x.id === id);
+          if (c && paid.checked && bookNow.checked) setTimeout(() => ownerCardBookDialog(c), 0);
+        },
+      },
+    ],
+  });
+}
+
+async function ownerCardBookDialog(c) {
+  const max = c.summary.available;
+  let list;
+  try { list = await rpc('owner_card_open_slots', { p_token: token, p_card: c.id }); } catch (e) { toast(e.message); return; }
+  if (!list.length) { toast('In den nächsten 12 Wochen gibt es keinen passenden freien Termin. Lege zuerst einen Termin im Kalender an.'); return; }
+  const boxes = list.map((s) => h('input', { type: 'checkbox', value: s.id }));
+  const counter = h('p', { class: 'pill info' });
+  const upd = () => {
+    const n = boxes.filter((b) => b.checked).length;
+    counter.textContent = `${n} von höchstens ${max} ausgewählt`;
+    boxes.forEach((b) => { b.disabled = !b.checked && n >= max; });
+  };
+  boxes.forEach((b) => b.addEventListener('change', upd));
+  upd();
+  openDialog({
+    title: `Termine eintragen – ${c.rider_name}`,
+    body: h('div', { class: 'stack' },
+      h('p', null, `${c.label}: noch ${max} ${max === 1 ? 'Stunde' : 'Stunden'} frei. Wähle die Termine, die ihr ausgemacht habt.`),
+      counter,
+      h('div', { class: 'stack' }, list.map((s, i) => h('label', { class: 'check' }, boxes[i],
+        `${fmt.when(s.starts_at)} · ${s.free} von ${s.capacity} frei`))),
+      h('p', { class: 'small' }, 'Fehlt ein Termin? Lege ihn im Kalender an (auch als einzelnen Termin), dann taucht er hier auf.')),
+    actions: [
+      { label: 'Abbrechen', class: 'ghost' },
+      {
+        label: 'Eintragen', class: 'primary',
+        onClick: async () => {
+          const ids = boxes.filter((b) => b.checked).map((b) => b.value);
+          if (!ids.length) throw new Error('Bitte mindestens einen Termin auswählen.');
+          let ok = 0;
+          try {
+            for (const id of ids) { await rpc('owner_book_card', { p_token: token, p_card: c.id, p_slot: id }); ok += 1; }
+          } finally { if (ok) load(); }
+          toast(`${ok} ${ok === 1 ? 'Termin' : 'Termine'} von der Karte eingetragen.`);
+        },
+      },
+    ],
+  });
+}
+
 function render() {
   const y = window.scrollY;
   const tabs = [
@@ -730,13 +807,37 @@ function addRiderDialog(s) {
   const taken = new Set(s.bookings.filter((b) => b.status !== 'storniert').map((b) => b.rider_id));
   const sel = h('select', null, state.families.filter((f) => f.active).map((f) => h('optgroup', { label: f.display_name },
     f.riders.filter((r) => r.active && !taken.has(r.id)).map((r) => h('option', { value: r.id }, `${r.first_name}${r.age ? ` (${r.age})` : ''}`)))));
+  // Hat die Person eine passende Reitstundenkarte, kann der Termin direkt von der Karte gehen
+  const useCard = h('input', { type: 'checkbox', checked: true });
+  const cardBox = h('label', { class: 'check' }, useCard, h('span'));
+  const updCard = () => {
+    const c = usableCardFor(sel.value, s.lesson_type_id);
+    cardBox.hidden = !c;
+    if (c) cardBox.lastChild.textContent = `Von der Karte abbuchen: ${c.label} (noch ${c.summary.available} frei)`;
+  };
+  sel.addEventListener('change', updCard);
+  updCard();
   openDialog({
     title: 'Person eintragen',
-    body: h('div', { class: 'stack' }, h('p', null, `${s.type_label}, ${fmt.when(s.starts_at)}`), field('Reitschüler', sel),
-      h('p', { class: 'small' }, 'Z. B. nach einer telefonischen Anmeldung. Gilt auch nach Buchungsschluss.')),
+    body: h('div', { class: 'stack' }, h('p', null, `${s.type_label}, ${fmt.when(s.starts_at)}`), field('Reitschüler', sel), cardBox,
+      h('p', { class: 'small' }, 'Z. B. nach einer telefonischen Anmeldung oder einem ausgemachten Kartentermin. Gilt auch nach Buchungsschluss.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
-      { label: 'Eintragen', class: 'primary', onClick: async () => { if (!sel.value) throw new Error('Bitte eine Person wählen.'); await rpc('owner_book', { p_token: token, p_slot: s.id, p_rider: sel.value }); toast('Eingetragen.'); load(); } },
+      {
+        label: 'Eintragen', class: 'primary',
+        onClick: async () => {
+          if (!sel.value) throw new Error('Bitte eine Person wählen.');
+          const c = usableCardFor(sel.value, s.lesson_type_id);
+          if (c && useCard.checked) {
+            await rpc('owner_book_card', { p_token: token, p_card: c.id, p_slot: s.id });
+            toast(`Eingetragen – von ${c.label} abgebucht.`);
+          } else {
+            await rpc('owner_book', { p_token: token, p_slot: s.id, p_rider: sel.value });
+            toast('Eingetragen.');
+          }
+          load();
+        },
+      },
     ],
   });
 }
@@ -786,9 +887,12 @@ function familyCard(f) {
       h('div', { class: 'spread' },
         h('span', null, h('strong', null, `${c.rider_name}: ${c.label}`), c.paid_at ? ' · bestätigt' : ' · ', c.paid_at ? null : h('span', { class: 'pill warn' }, 'wartet auf Bestätigung')),
         h('button', { class: 'small ghost', type: 'button', onclick: () => adjustCardDialog(c) }, 'Korrigieren')),
-      h('p', { class: 'small' }, cardStatus(c)))),
+      h('p', { class: 'small' }, cardStatus(c)),
+      c.paid_at && c.summary.available ? h('button', { class: 'small', type: 'button', onclick: () => ownerCardBookDialog(c) }, `Termine eintragen (noch ${c.summary.available} frei)`) : null)),
     h('div', { class: 'row' },
       h('button', { class: 'small primary', type: 'button', onclick: () => riderDialog(f) }, 'Person hinzufügen'),
+      state.cardInfo.products.some((p) => p.active) && f.riders.some((r) => r.active)
+        ? h('button', { class: 'small', type: 'button', onclick: () => ownerCreateCardDialog(f) }, 'Reitstundenkarte anlegen') : null,
       h('button', { class: 'small', type: 'button', onclick: () => editFamilyDialog(f) }, 'Bearbeiten'),
       h('button', { class: 'small ghost', type: 'button', onclick: () => accessDialog(f) }, 'Zugang erneut schicken')),
   );
@@ -944,9 +1048,10 @@ function settingsSections() {
       state.cardInfo.products.length ? state.cardInfo.products.map((p) => h('article', { class: p.active ? 'card compact' : 'card compact cancelled' },
         h('div', { class: 'spread' },
           h('div', null, h('strong', null, p.label),
-            h('p', { class: 'small' }, `${p.lessons} × ${p.type_label} · ${fmt.euro(p.price_euro)}${p.active ? '' : ' · ausgeblendet'}`)),
+            h('p', { class: 'small' }, `${p.lessons} × ${p.type_label} · ${fmt.euro(p.price_euro)}${savingText(p)}${p.active ? '' : ' · ausgeblendet'}`),
+            p.description ? h('p', { class: 'small muted' }, p.description) : null),
           h('button', { class: 'small ghost', type: 'button', onclick: () => cardProductDialog(p) }, 'Bearbeiten'))))
-        : h('p', { class: 'small' }, 'Noch keine Karte. Familien können Karten anfragen, sobald du eine anlegst.'),
+        : h('p', { class: 'small' }, 'Noch keine Karte. Kunden können Karten anfragen, sobald du eine anlegst.'),
       h('button', { class: 'primary', type: 'button', onclick: () => cardProductDialog() }, 'Karte anlegen'),
     ],
     treue: [
@@ -994,12 +1099,34 @@ function cardProductDialog(p) {
   const lessons = h('input', { type: 'number', min: 1, max: 30, inputmode: 'numeric', value: p?.lessons ?? 6 });
   const price = h('input', { type: 'number', min: 0, step: '0.5', inputmode: 'decimal', value: p?.price_euro ?? '' });
   const active = h('input', { type: 'checkbox', checked: p ? p.active : true });
+  const normal = h('input', { type: 'number', min: 0, step: '0.5', inputmode: 'decimal', value: p?.normal_price_euro ?? '' });
+  const desc = h('textarea', { maxlength: 300, rows: 2, placeholder: 'z. B. Termine machen wir zusammen fest aus.' }, p?.description || '');
+  const preview = h('p', { class: 'pay' });
+  // Vergleichspreis: von Kim eingetragen oder automatisch Anzahl × Normalpreis des Stundentyps
+  const autoNormal = () => {
+    const t = typeById(type.value);
+    return t && t.default_price_euro != null ? Number(lessons.value || 0) * Number(t.default_price_euro) : null;
+  };
+  const update = () => {
+    const a = autoNormal();
+    normal.placeholder = a != null ? `automatisch ${fmt.euro(a)}` : 'z. B. 120';
+    const n = normal.value !== '' ? Number(normal.value) : a;
+    const pr = Number(price.value || 0);
+    preview.textContent = n != null && price.value !== '' && n > pr
+      ? `Kunden sehen: statt ${fmt.euro(n)} nur ${fmt.euro(pr)} – ihr spart ${fmt.euro(n - pr)}.`
+      : 'Ohne Ersparnis-Hinweis (Vergleichspreis fehlt oder ist nicht höher als der Kartenpreis).';
+  };
+  [type, lessons, price, normal].forEach((el) => { el.addEventListener('input', update); el.addEventListener('change', update); });
+  update();
   openDialog({
     title: p ? 'Karte bearbeiten' : 'Karte anlegen',
     body: h('div', { class: 'form-grid' }, field('Bezeichnung', label), field('Gilt für', type),
-      h('div', { class: 'two' }, field('Anzahl Stunden', lessons), field('Preis in €', price)),
-      h('label', { class: 'check' }, active, 'Familien können diese Karte kaufen'),
-      h('p', { class: 'small' }, 'Die Familie fragt die Karte in der App an. Sobald du sie als bezahlt bestätigst, kann sie Termine damit buchen. Kartenstunden bekommen keine Stempel der Stempelkarte. Änderungen gelten nur für neue Karten.')),
+      h('div', { class: 'two' }, field('Anzahl Stunden', lessons), field('Kartenpreis in €', price)),
+      field('Vergleichspreis in € (freiwillig)', normal, 'So viel würden die Stunden einzeln kosten. Leer lassen = automatisch aus dem Stundenpreis.'),
+      preview,
+      field('Beschreibung (freiwillig)', desc, 'Sehen die Kunden bei der Karte.'),
+      h('label', { class: 'check' }, active, 'Kunden können diese Karte anfragen'),
+      h('p', { class: 'small' }, 'Die Kunden fragen die Karte in der App an (oder du legst sie unter „Familien“ direkt an). Sobald sie bezahlt ist, werden die Termine gebucht – von den Kunden selbst oder von dir. Die Reitstundenkarte ist unabhängig vom Treueprogramm. Änderungen gelten nur für neue Karten.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {
@@ -1007,7 +1134,11 @@ function cardProductDialog(p) {
         onClick: async () => {
           if (!label.value.trim()) throw new Error('Bitte eine Bezeichnung eingeben.');
           if (!price.value) throw new Error('Bitte einen Preis eingeben.');
-          await rpc('owner_save_card_product', { p_token: token, p_id: p ? p.id : null, p_lesson_type: type.value, p_label: label.value, p_lessons: Number(lessons.value), p_price_euro: Number(price.value), p_active: active.checked });
+          await rpc('owner_save_card_product', {
+            p_token: token, p_id: p ? p.id : null, p_lesson_type: type.value, p_label: label.value, p_lessons: Number(lessons.value),
+            p_price_euro: Number(price.value), p_active: active.checked,
+            p_normal_price_euro: normal.value !== '' ? Number(normal.value) : null, p_description: desc.value,
+          });
           toast('Gespeichert.'); load();
         },
       },

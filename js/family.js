@@ -198,13 +198,14 @@ function render() {
 
   const tabs = [
     { id: 'termine', label: 'Termine', icon: 'calendar' },
-    { id: 'meine', label: 'Meine Stunden', icon: 'list' },
+    { id: 'meine', label: 'Gebucht', icon: 'list' },
     { id: 'karte', label: 'Karten', icon: 'shoe' },
+    { id: 'treue', label: 'Treue', icon: 'gift' },
     { id: 'wunsch', label: 'Wunsch', icon: 'chat', count: wishWaiting ? 1 : 0 },
   ];
 
   const content = {
-    termine: viewSlots, meine: viewBookings, karte: viewLoyalty, wunsch: viewWish,
+    termine: viewSlots, meine: viewBookings, karte: viewCards, treue: viewLoyalty, wunsch: viewWish,
   }[tab]();
 
   clear(root, h('div', { class: 'app' },
@@ -497,24 +498,41 @@ async function withdraw(b, btn) {
   if (r !== undefined) load();
 }
 
-// ---------------------------------------------------------------- Stempelkarte
-function viewLoyalty() {
-  const loyalty = state.loyalty || [];
+// ---------------------------------------------------------------- Reitstundenkarten (vorab bezahlte Stunden)
+const savingOf = (p) => {
+  const n = p.normal_price_euro != null ? Number(p.normal_price_euro) : null;
+  return n != null && n > Number(p.price_euro) ? { normal: n, save: n - Number(p.price_euro) } : null;
+};
+function productCard(p) {
+  const s = savingOf(p);
+  return h('article', { class: 'card compact' },
+    h('div', { class: 'spread' },
+      h('div', null, h('strong', null, p.label), h('p', { class: 'small' }, `${p.lessons} × ${p.type_label}`)),
+      h('div', { style: { textAlign: 'right' } },
+        s ? h('p', { class: 'small muted' }, h('s', null, fmt.euro(s.normal))) : null,
+        h('strong', { class: 'price' }, fmt.euro(p.price_euro)))),
+    s ? h('p', null, h('span', { class: 'pill free' }, `Ihr spart ${fmt.euro(s.save)}`)) : null,
+    p.description ? h('p', { class: 'small' }, p.description) : null,
+    h('button', { class: 'primary block', type: 'button', onclick: () => buyCardFlow(p) }, `${p.label} anfragen`));
+}
+function viewCards() {
   const products = state.card_products || [];
   return [
-    h('h1', null, 'Karten'),
-    cards().length || products.length ? [
-      h('h2', { class: 'day-label' }, 'Reitstundenkarten'),
-      cards().map(riderCardView),
-      products.map((p) => h('article', { class: 'card compact' },
-        h('div', { class: 'spread' },
-          h('div', null, h('strong', null, p.label), h('p', { class: 'small' }, `${p.lessons} × ${p.type_label}`)),
-          h('strong', { class: 'price' }, fmt.euro(p.price_euro))),
-        h('button', { class: 'primary block', type: 'button', onclick: () => buyCardFlow(p) }, `${p.label} anfragen`))),
-    ] : null,
-    h('h2', { class: 'day-label' }, 'Stempelkarte'),
-    h('p', { class: 'muted' }, 'Einen Stempel gibt es, wenn Kim nach der Stunde bestätigt, dass ihr da wart. Geschwister sammeln gemeinsam. Stunden von Reitstundenkarten zählen nicht.'),
-    loyalty.length ? loyalty.map(loyaltyCard) : empty('Gerade läuft keine Stempelkarten-Aktion.'),
+    h('h1', null, 'Reitstundenkarten'),
+    h('p', { class: 'muted' }, 'Mit einer Karte bezahlt ihr mehrere Stunden im Voraus. Die Termine bucht ihr selbst oder macht sie mit Kim aus. Ist die Karte aufgebraucht, könnt ihr einfach eine neue anfragen.'),
+    cards().map(riderCardView),
+    products.length ? [h('h2', { class: 'day-label' }, 'Karte anfragen'), products.map(productCard)]
+      : (cards().length ? null : empty('Gerade bietet Kim keine Reitstundenkarten an.')),
+  ];
+}
+
+// ---------------------------------------------------------------- Treueprogramm (Stempelkarte)
+function viewLoyalty() {
+  const loyalty = state.loyalty || [];
+  return [
+    h('h1', null, 'Treue'),
+    h('p', { class: 'muted' }, 'Das ist ein Extra-Bonus von Kim: Einen Stempel gibt es, wenn Kim nach der Stunde bestätigt, dass ihr da wart. Alle in eurem Konto sammeln gemeinsam. Stunden von Reitstundenkarten zählen hier nicht.'),
+    loyalty.length ? loyalty.map(loyaltyCard) : empty('Gerade läuft kein Treueprogramm.'),
   ];
 }
 
@@ -528,18 +546,23 @@ function cardLine(b) {
 
 function riderCardView(c) {
   const s = c.summary;
+  // Nummerierte Felder (keine Stempel – die gibt es nur beim Treueprogramm)
   const boxes = Array.from({ length: s.total }, (_, i) => h('div', {
-    class: i < s.used ? 'stamp filled' : 'stamp', 'aria-hidden': 'true',
-  }, h('img', { src: 'assets/logo.png', alt: '' })));
+    class: i < s.used ? 'lesson-box done' : (i < s.used + s.booked + s.waiting ? 'lesson-box booked' : 'lesson-box'), 'aria-hidden': 'true',
+  }, i < s.used ? '✓' : String(i + 1)));
+  const product = (state.card_products || []).find((p) => p.id === c.product_id);
+  const usedUp = c.paid && s.used >= s.total;
   return h('article', { class: 'card' },
     h('div', { class: 'spread' },
       h('div', null, h('h2', null, `${c.label} – ${riderName(c.rider_id)}`),
         h('p', { class: 'small' }, `${c.paid ? 'seit' : 'angefragt am'} ${fmt.short(c.created_at)} · ${fmt.euro(c.price_euro)}`)),
       c.paid ? h('span', { class: 'pill free' }, 'bestätigt') : h('span', { class: 'pill warn' }, 'wartet auf Kim')),
     c.paid ? [
-      h('div', { class: 'stamps', role: 'img', 'aria-label': `${s.used} von ${s.total} Stunden abgehakt` }, boxes),
-      h('p', null, h('strong', null, `${s.used} von ${s.total} abgehakt`), ` · ${s.booked} gebucht${s.waiting ? ` · ${s.waiting} kurzfristig abgesagt` : ''} · ${s.available} noch frei`),
+      h('div', { class: 'lesson-boxes', role: 'img', 'aria-label': `${s.used} von ${s.total} Stunden genommen` }, boxes),
+      h('p', null, h('strong', null, `${s.used} von ${s.total} genommen`), ` · ${s.booked} gebucht${s.waiting ? ` · ${s.waiting} kurzfristig abgesagt` : ''} · ${s.available} noch frei`),
       s.available ? h('button', { class: 'primary block', type: 'button', onclick: () => bookWithCardFlow(c) }, `Termine buchen (noch ${s.available} frei)`) : null,
+      usedUp ? h('p', { class: 'pay' }, 'Diese Karte ist aufgebraucht. Für weitere Stunden einfach eine neue Karte anfragen.') : null,
+      usedUp && product ? h('button', { class: 'block', type: 'button', onclick: () => buyCardFlow(product) }, `Neue ${product.label} anfragen`) : null,
       c.bookings.length ? h('ul', { class: 'plain small' }, c.bookings.map((b) => h('li', null, `${fmt.when(b.starts_at)} – ${cardLine(b)}`))) : null,
     ] : [
       h('p', { class: 'pay' }, 'Bitte ', h('strong', null, fmt.euro(c.price_euro)), ' bei Kim bezahlen. Sobald Kim die Karte bestätigt, könnt ihr hier die Termine buchen.'),
@@ -561,7 +584,9 @@ async function buyCardFlow(p) {
   const ok = await openDialog({
     title: `${p.label} anfragen`,
     body: h('div', { class: 'stack' },
-      h('p', null, `${p.lessons} × ${p.type_label} für `, h('strong', null, fmt.euro(p.price_euro)), '.'),
+      h('p', null, `${p.lessons} × ${p.type_label} für `, h('strong', null, fmt.euro(p.price_euro)),
+        savingOf(p) ? ` statt ${fmt.euro(savingOf(p).normal)} – ihr spart ${fmt.euro(savingOf(p).save)}.` : '.'),
+      p.description ? h('p', { class: 'small' }, p.description) : null,
       riders.length > 1 ? field('Für wen?', riderSel) : h('p', null, `Für ${riders[0]?.first_name || ''}`),
       h('p', { class: 'small' }, 'Kim bekommt eure Anfrage. Bezahlt wird bei Kim – sobald sie die Karte bestätigt, könnt ihr die Termine buchen.'),
       h('p', { class: 'small' }, `Absagen: bis ${fmt.minutes(p.card_cancel_min)} vor Beginn wird nichts abgezogen. Später nur dann nicht, wenn jemand anderes den Platz noch bucht. Kartenstunden zählen nicht für die Stempelkarte.`)),
