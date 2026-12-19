@@ -252,3 +252,14 @@ dialog .dlg-actions { display: flex; gap: 10px; justify-content: flex-end; flex-
 ul.plain { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
 button.block { white-space: normal; }
 .series-preview { white-space: normal; font-size: .95rem; }
+
+/* ---------- Reitstundenkarte: nummerierte Stundenfelder (keine Stempel) ---------- */
+.lesson-boxes { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.lesson-box {
+  aspect-ratio: 1; border-radius: 10px; display: grid; place-items: center;
+  border: 2px solid #CFC8BA; background: var(--paper); font-weight: 700; color: #8A8377;
+}
+.lesson-box.booked { border-color: var(--sage); color: var(--petrol); }
+.lesson-box.done { border-color: var(--petrol); background: var(--petrol); color: #fff; }
+/* 5 Reiter unten: dürfen schmaler werden */
+.tabbar button { min-width: 0; padding-left: 2px; padding-right: 2px; font-size: 12px; overflow: hidden; }
