@@ -6,7 +6,7 @@ const MESSAGES = {
   CODE_FALSCH: 'Name oder Code stimmt nicht. Bitte prüfe die Eingabe.',
   ZU_VIELE_VERSUCHE: 'Zu viele Versuche. Bitte warte 15 Minuten.',
   AUSGEBUCHT: 'Diese Stunde ist leider schon ausgebucht.',
-  SCHON_GEBUCHT: 'Dieses Kind ist für diese Stunde schon angemeldet.',
+  SCHON_GEBUCHT: 'Diese Person ist für diese Stunde schon angemeldet.',
   BUCHUNGSSCHLUSS: 'Für diesen Termin ist die Buchung schon geschlossen.',
   KARTE_NICHT_GEFUNDEN: 'Diese Karte gibt es nicht (mehr).',
   KARTE_FALSCHER_TYP: 'Diese Karte gilt nicht für diese Stundenart.',
@@ -37,7 +37,7 @@ const MESSAGES = {
   KEINE_STORNO_ANFRAGE: 'Diese Storno-Anfrage gibt es nicht mehr.',
   NICHTS_EINZULOESEN: 'Hier gibt es nichts (mehr) einzulösen.',
   STUNDENTYP_SCHON_IN_ANDEREM_PROGRAMM: 'Ein Stundentyp gehört schon zu einem anderen aktiven Treueprogramm.',
-  KAPAZITAET_KLEINER_ALS_BUCHUNGEN: 'Es sind schon mehr Kinder angemeldet als Plätze.',
+  KAPAZITAET_KLEINER_ALS_BUCHUNGEN: 'Es sind schon mehr Personen angemeldet als Plätze.',
   ENDE_VOR_BEGINN: 'Das Ende liegt vor dem Beginn.',
   CODE_ZU_KURZ: 'Der neue Code braucht mindestens 8 Zeichen.',
   WERT_UNGUELTIG: 'Ungültiger Wert.',
@@ -45,7 +45,7 @@ const MESSAGES = {
   NICHT_FREIGEGEBEN: 'Euer Zugang ist noch nicht freigeschaltet. Kim meldet sich.',
   ZU_VIELE_ANMELDUNGEN: 'Gerade sind sehr viele Anmeldungen offen. Bitte später noch einmal versuchen oder Kim direkt fragen.',
   NAME_UNGUELTIG: 'Bitte einen Familiennamen eingeben (2 bis 60 Zeichen).',
-  KINDER_UNGUELTIG: 'Bitte für jedes Kind Vorname und Geburtsjahr (vierstellig) eingeben.',
+  KINDER_UNGUELTIG: 'Bitte für jede Person Vorname und Geburtsjahr (vierstellig) eingeben.',
   UNGUELTIG: 'Ungültige Eingabe.',
 };
 

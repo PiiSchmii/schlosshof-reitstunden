@@ -68,15 +68,15 @@ function renderLogin(message) {
     },
   },
     h('h2', null, 'Anmelden'),
-    field('Vorname deines Kindes oder Familienname', name),
+    field('Vorname oder Familienname', name, 'Ein Vorname aus eurem Konto oder euer Familienname.'),
     field('Persönlicher Code', code, 'Den Code hast du bei der Anmeldung bekommen.'),
     err,
     btn,
   );
   loginShell(form, h('div', { class: 'card' },
     h('h2', null, 'Neu hier?'),
-    h('p', { class: 'muted' }, 'Meldet eure Familie an. Kim schaltet euch dann frei.'),
-    h('button', { type: 'button', class: 'block', onclick: () => renderRegister() }, 'Familie anmelden'),
+    h('p', { class: 'muted' }, 'Meldet euch an – für Kinder und Erwachsene. Kim schaltet euch dann frei.'),
+    h('button', { type: 'button', class: 'block', onclick: () => renderRegister() }, 'Neu anmelden'),
   ));
 }
 
@@ -111,7 +111,7 @@ function renderRegister() {
     });
     const n = kids.children.length + 1;
     const row = h('fieldset', { class: 'kid' },
-      h('legend', null, `Kind ${n}`),
+      h('legend', null, `Person ${n}`),
       field('Vorname', first),
       field('Geburtsjahr', year, 'Daraus berechnen wir das Alter – kein genaues Geburtsdatum nötig.'),
       n > 1 ? h('button', { type: 'button', class: 'ghost small', onclick: () => { row.remove(); renumber(); } }, 'Entfernen') : null,
@@ -120,10 +120,10 @@ function renderRegister() {
     addBtn.hidden = kids.children.length >= 6;
   };
   const renumber = () => {
-    [...kids.children].forEach((r, i) => { r.querySelector('legend').textContent = `Kind ${i + 1}`; });
+    [...kids.children].forEach((r, i) => { r.querySelector('legend').textContent = `Person ${i + 1}`; });
     addBtn.hidden = kids.children.length >= 6;
   };
-  const addBtn = h('button', { type: 'button', class: '', onclick: addKid }, '+ Weiteres Kind');
+  const addBtn = h('button', { type: 'button', class: '', onclick: addKid }, '+ Weitere Person');
   addKid();
 
   const form = h('form', {
@@ -146,7 +146,7 @@ function renderRegister() {
           body: h('div', { class: 'stack' },
             h('p', null, 'Das ist euer persönlicher Code. Bitte notiert ihn – ihr braucht ihn, um euch auf einem anderen Handy anzumelden:'),
             h('p', { class: 'code' }, res.code),
-            h('p', { class: 'muted' }, 'Zum Anmelden: Vorname eines Kindes oder Familienname + dieser Code.'),
+            h('p', { class: 'muted' }, 'Zum Anmelden: ein Vorname aus eurem Konto oder der Familienname + dieser Code.'),
           ),
           actions: [{ label: 'Notiert', value: true, class: 'primary' }],
         });
@@ -157,12 +157,13 @@ function renderRegister() {
       } finally { btn.disabled = false; }
     },
   },
-    h('h2', null, 'Familie anmelden'),
-    field('Familienname', famName),
+    h('h2', null, 'Neu anmelden'),
+    h('p', { class: 'muted small' }, 'Für Kinder und Erwachsene. Meldest du nur dich selbst an, trag einfach deinen Nachnamen und dich als Person 1 ein.'),
+    field('Familien- bzw. Nachname', famName),
     kids,
     addBtn,
     field('Nachricht an Kim (freiwillig)', note, 'Z. B. wer ihr seid oder wie Kim euch erreicht.'),
-    h('p', { class: 'muted small' }, 'Wir speichern nur Familienname, Vornamen und Geburtsjahre – nur für die Reitstunden-Planung. Ihr könnt Kim jederzeit bitten, alles zu löschen.'),
+    h('p', { class: 'muted small' }, 'Wir speichern nur Nachname, Vornamen und Geburtsjahre – nur für die Reitstunden-Planung. Ihr könnt Kim jederzeit bitten, alles zu löschen.'),
     err,
     btn,
     h('button', { type: 'button', class: 'ghost block', onclick: () => renderLogin() }, 'Zurück zur Anmeldung'),
@@ -281,7 +282,7 @@ function viewSlots() {
   const head = h('div', { class: 'section-head' },
     h('h1', null, 'Freie Termine'),
   );
-  if (!state.riders.length) return [head, empty('Für eure Familie ist noch kein Kind eingetragen. Bitte sag Kim Bescheid.')];
+  if (!state.riders.length) return [head, empty('In eurem Konto ist noch niemand zum Reiten eingetragen. Bitte sag Kim Bescheid.')];
   if (!slots.length) return [head, empty('Gerade sind keine Termine eingestellt. Schau bald wieder vorbei!')];
 
   return [head, groupByDay(slots, (s) => s.starts_at).map((g) => h('section', { class: 'stack' },
@@ -361,7 +362,7 @@ async function bookFlow(slot, remaining, btn) {
         label: 'Stunde buchen', class: 'primary',
         onClick: async () => {
           const ids = boxes.filter((b) => b.checked).map((b) => b.value);
-          if (!ids.length) throw new Error('Bitte wähle mindestens ein Kind aus.');
+          if (!ids.length) throw new Error('Bitte wähle mindestens eine Person aus.');
           for (const id of ids) {
             const r = await rpc('family_book', { p_token: token, p_slot: slot.id, p_rider: id });
             results.push({ id, ...r });
@@ -425,7 +426,7 @@ function bookingCard(b) {
         h('button', { class: 'danger small', type: 'button', onclick: (e) => cancelCard(b, card, ci, e.currentTarget) }, 'Absagen'),
         h('p', { class: 'small' }, early
           ? `Bis ${fmt.when(ci.cancel_until)} absagen: Die Stunde bleibt auf eurer Karte.`
-          : 'Kurzfristig: Die Stunde wird nur dann nicht abgezogen, wenn ein anderes Kind den Platz noch bucht.'));
+          : 'Kurzfristig: Die Stunde wird nur dann nicht abgezogen, wenn jemand anderes den Platz noch bucht.'));
     }
   }
   if (card) {
@@ -484,7 +485,7 @@ async function cancelCard(b, card, ci, btn) {
   const ok = await confirmDialog('Kartenstunde absagen',
     early
       ? `Stunde von ${b.rider_name} am ${fmt.when(b.starts_at)} absagen? Die Stunde bleibt auf eurer ${card.label} – ihr könnt dafür einen anderen Termin buchen.`
-      : `Die Stunde von ${b.rider_name} am ${fmt.when(b.starts_at)} ist kurzfristig. Der Platz wird für andere frei. Bucht ihn noch ein anderes Kind, wird bei euch nichts abgezogen. Bucht ihn niemand, wird die Stunde auf eurer Karte abgehakt.`,
+      : `Die Stunde von ${b.rider_name} am ${fmt.when(b.starts_at)} ist kurzfristig. Der Platz wird für andere frei. Bucht ihn noch jemand anderes, wird bei euch nichts abgezogen. Bucht ihn niemand, wird die Stunde auf eurer Karte abgehakt.`,
     'Absagen', true);
   if (!ok) return;
   const res = await run(btn, () => rpc('family_cancel', { p_token: token, p_booking: b.id }), 'Abgesagt – der Platz ist jetzt für andere frei.');
@@ -519,7 +520,7 @@ function viewLoyalty() {
 
 function cardLine(b) {
   if (b.status === 'storniert') {
-    return { zurueck: 'abgesagt – nicht abgezogen', offen: 'kurzfristig abgesagt – wartet, ob ein anderes Kind den Platz bucht', verfallen: 'kurzfristig abgesagt, niemand nachgerückt – abgehakt' }[b.card_credit] || 'abgesagt';
+    return { zurueck: 'abgesagt – nicht abgezogen', offen: 'kurzfristig abgesagt – wartet, ob jemand anderes den Platz bucht', verfallen: 'kurzfristig abgesagt, niemand nachgerückt – abgehakt' }[b.card_credit] || 'abgesagt';
   }
   if (b.is_future) return 'gebucht';
   return { war_da: 'stattgefunden – abgehakt', war_nicht_da: 'nicht stattgefunden – nicht abgezogen' }[b.attendance] || 'Kim hakt noch ab';
@@ -563,7 +564,7 @@ async function buyCardFlow(p) {
       h('p', null, `${p.lessons} × ${p.type_label} für `, h('strong', null, fmt.euro(p.price_euro)), '.'),
       riders.length > 1 ? field('Für wen?', riderSel) : h('p', null, `Für ${riders[0]?.first_name || ''}`),
       h('p', { class: 'small' }, 'Kim bekommt eure Anfrage. Bezahlt wird bei Kim – sobald sie die Karte bestätigt, könnt ihr die Termine buchen.'),
-      h('p', { class: 'small' }, `Absagen: bis ${fmt.minutes(p.card_cancel_min)} vor Beginn wird nichts abgezogen. Später nur dann nicht, wenn ein anderes Kind den Platz noch bucht. Kartenstunden zählen nicht für die Stempelkarte.`)),
+      h('p', { class: 'small' }, `Absagen: bis ${fmt.minutes(p.card_cancel_min)} vor Beginn wird nichts abgezogen. Später nur dann nicht, wenn jemand anderes den Platz noch bucht. Kartenstunden zählen nicht für die Stempelkarte.`)),
     actions: [
       { label: 'Abbrechen', class: 'ghost', value: false },
       {
@@ -653,7 +654,7 @@ function viewWish() {
 }
 
 function wishForm() {
-  if (!state.riders.length) return empty('Für eure Familie ist noch kein Kind eingetragen.');
+  if (!state.riders.length) return empty('In eurem Konto ist noch niemand zum Reiten eingetragen.');
   const rider = h('select', null, state.riders.map((r) => h('option', { value: r.id }, r.first_name)));
   const types = state.lesson_types || [];
   const type = h('select', null, types.map((t) => h('option', { value: t.id }, `${t.label} (${fmt.euro(t.price_euro)})`)));

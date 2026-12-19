@@ -297,7 +297,7 @@ function doneCard(d) {
   } else {
     const why = {
       anmeldung: 'Ändern unter „Familien“.',
-      storno: d.result === 'bestaetigt' ? 'Rückgängig: das Kind im Kalender wieder eintragen.' : 'Der Termin ist vorbei.',
+      storno: d.result === 'bestaetigt' ? 'Rückgängig: die Person im Kalender wieder eintragen.' : 'Der Termin ist vorbei.',
       karte: 'Mit der Karte sind schon Termine gebucht – ändern unter „Familien“ → Korrigieren.',
       nachruecker: 'Der Platz ist schon vergeben oder der Buchungsschluss vorbei.',
     }[d.kind];
@@ -487,7 +487,7 @@ function ownerSlotCard(s) {
     cancelled.length ? h('details', null, h('summary', null, `${cancelled.length} storniert`),
       cancelled.map((b) => h('p', { class: 'small' }, `${b.rider_name} (${b.family_name}) – storniert ${b.cancelled_by === 'owner' ? 'von Kim/Pia' : 'von der Familie'}, ${fmt.when(b.cancelled_at)}${b.late_cancel ? ', kurzfristig' : ''}`))) : null,
     s.cancelled_at ? null : h('div', { class: 'row' },
-      active.length < s.capacity ? h('button', { class: 'small', type: 'button', onclick: () => addRiderDialog(s) }, 'Kind eintragen') : null,
+      active.length < s.capacity ? h('button', { class: 'small', type: 'button', onclick: () => addRiderDialog(s) }, 'Person eintragen') : null,
       h('button', { class: 'small', type: 'button', onclick: () => slotDialog(s) }, 'Bearbeiten'),
       h('button', { class: 'small danger', type: 'button', onclick: (e) => cancelSlot(s, e.currentTarget) }, 'Termin absagen')),
   ) : null;
@@ -731,12 +731,12 @@ function addRiderDialog(s) {
   const sel = h('select', null, state.families.filter((f) => f.active).map((f) => h('optgroup', { label: f.display_name },
     f.riders.filter((r) => r.active && !taken.has(r.id)).map((r) => h('option', { value: r.id }, `${r.first_name}${r.age ? ` (${r.age})` : ''}`)))));
   openDialog({
-    title: 'Kind eintragen',
+    title: 'Person eintragen',
     body: h('div', { class: 'stack' }, h('p', null, `${s.type_label}, ${fmt.when(s.starts_at)}`), field('Reitschüler', sel),
       h('p', { class: 'small' }, 'Z. B. nach einer telefonischen Anmeldung. Gilt auch nach Buchungsschluss.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
-      { label: 'Eintragen', class: 'primary', onClick: async () => { if (!sel.value) throw new Error('Bitte ein Kind wählen.'); await rpc('owner_book', { p_token: token, p_slot: s.id, p_rider: sel.value }); toast('Eingetragen.'); load(); } },
+      { label: 'Eintragen', class: 'primary', onClick: async () => { if (!sel.value) throw new Error('Bitte eine Person wählen.'); await rpc('owner_book', { p_token: token, p_slot: s.id, p_rider: sel.value }); toast('Eingetragen.'); load(); } },
     ],
   });
 }
@@ -744,7 +744,7 @@ function addRiderDialog(s) {
 // ---------------------------------------------------------------- Familien
 let familyFilter = '';
 function viewFamilies() {
-  const search = h('input', { type: 'search', placeholder: 'Familie oder Kind suchen', value: familyFilter, 'aria-label': 'Suchen' });
+  const search = h('input', { type: 'search', placeholder: 'Familie oder Person suchen', value: familyFilter, 'aria-label': 'Suchen' });
   const list = h('div', { class: 'stack' });
   const draw = () => {
     const q = familyFilter.trim().toLowerCase();
@@ -780,7 +780,7 @@ function familyCard(f) {
       f.riders.length ? f.riders.map((r) => h('div', { class: 'person' }, h('div', { class: 'spread' },
         h('span', null, h('strong', null, r.first_name), r.birth_year ? ` · Jg. ${r.birth_year} (${r.age} J.)` : '', r.active ? '' : ' · inaktiv'),
         h('button', { class: 'small ghost', type: 'button', onclick: () => riderDialog(f, r) }, 'Bearbeiten'))))
-        : h('p', { class: 'small' }, 'Noch kein Kind eingetragen.')),
+        : h('p', { class: 'small' }, 'Noch niemand eingetragen.')),
     stamps.length ? h('p', { class: 'small' }, `Stempel: ${stamps.join(' · ')}`) : null,
     state.cardInfo.cards.filter((c) => c.family_id === f.id).map((c) => h('div', { class: 'person' },
       h('div', { class: 'spread' },
@@ -788,7 +788,7 @@ function familyCard(f) {
         h('button', { class: 'small ghost', type: 'button', onclick: () => adjustCardDialog(c) }, 'Korrigieren')),
       h('p', { class: 'small' }, cardStatus(c)))),
     h('div', { class: 'row' },
-      h('button', { class: 'small primary', type: 'button', onclick: () => riderDialog(f) }, 'Kind hinzufügen'),
+      h('button', { class: 'small primary', type: 'button', onclick: () => riderDialog(f) }, 'Person hinzufügen'),
       h('button', { class: 'small', type: 'button', onclick: () => editFamilyDialog(f) }, 'Bearbeiten'),
       h('button', { class: 'small ghost', type: 'button', onclick: () => accessDialog(f) }, 'Zugang erneut schicken')),
   );
@@ -801,8 +801,8 @@ function newFamilyDialog() {
   openDialog({
     title: 'Familie anlegen',
     body: h('div', { class: 'form-grid' }, field('Familienname', name),
-      h('div', { class: 'two' }, field('Erstes Kind: Vorname', kid), field('Geburtsjahr', year)),
-      h('p', { class: 'small' }, 'Weitere Kinder kannst du danach hinzufügen. Der Zugangscode wird automatisch erzeugt.')),
+      h('div', { class: 'two' }, field('Erste Person: Vorname', kid), field('Geburtsjahr', year)),
+      h('p', { class: 'small' }, 'Weitere Personen (Kinder oder Erwachsene) kannst du danach hinzufügen. Der Zugangscode wird automatisch erzeugt.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {
@@ -829,7 +829,7 @@ function accessDialog(f, title = 'Zugang erneut schicken') {
     body: h('div', { class: 'stack' },
       h('p', null, `Zugangscode für ${f.display_name}:`),
       h('p', null, h('span', { class: 'code', 'aria-label': `Code ${f.code.split('').join(' ')}` }, f.code)),
-      h('p', { class: 'small' }, 'Kopiere den Text mit Link und Code und schick ihn der Familie, z. B. per WhatsApp. Zum Anmelden braucht sie den Vornamen eines Kindes oder den Familiennamen plus diesen Code.'),
+      h('p', { class: 'small' }, 'Kopiere den Text mit Link und Code und schick ihn der Familie, z. B. per WhatsApp. Zum Anmelden braucht sie einen Vornamen aus dem Konto oder den Familiennamen plus diesen Code.'),
       h('div', { class: 'row' }, h('button', {
         class: 'small danger', type: 'button',
         onclick: async (e) => {
@@ -850,7 +850,7 @@ function riderDialog(f, r) {
   const year = h('input', { type: 'number', min: 1920, max: new Date().getFullYear(), inputmode: 'numeric', value: r?.birth_year ?? '' });
   const active = h('input', { type: 'checkbox', checked: r ? r.active : true });
   openDialog({
-    title: r ? 'Kind bearbeiten' : `Kind hinzufügen – ${f.display_name}`,
+    title: r ? 'Person bearbeiten' : `Person hinzufügen – ${f.display_name}`,
     body: h('div', { class: 'form-grid' }, h('div', { class: 'two' }, field('Vorname', name), field('Geburtsjahr', year)),
       r ? h('label', { class: 'check' }, active, 'Aktiv (kann gebucht werden)') : null),
     actions: [
@@ -878,7 +878,7 @@ function editFamilyDialog(f) {
         h('button', {
           class: 'small danger', type: 'button',
           onclick: async (e) => {
-            if (!(await confirmDialog('Familie endgültig löschen', `${f.display_name} mit allen Kindern, Buchungen und Stempeln endgültig löschen? Das kann nicht rückgängig gemacht werden.`, 'Endgültig löschen', true))) return;
+            if (!(await confirmDialog('Familie endgültig löschen', `${f.display_name} mit allen Personen, Buchungen und Stempeln endgültig löschen? Das kann nicht rückgängig gemacht werden.`, 'Endgültig löschen', true))) return;
             const ok = await run(e.currentTarget, () => rpc('owner_delete_family', { p_token: token, p_family: f.id }), 'Familie gelöscht.');
             if (ok !== undefined) { document.querySelector('dialog[open]')?.close(); load(); }
           },
@@ -1033,7 +1033,7 @@ function typeDialog(t) {
       h('div', { class: 'two' }, field('Buchen möglich bis', bookUntil), field('Kartenstunde ohne Abzug absagen bis', cardCancel)),
       h('label', { class: 'check' }, active, 'Aktiv'),
       h('label', { class: 'check' }, recurring, 'Danach gleich wiederkehrende Termine anlegen (z. B. jeden Samstag)'),
-      h('p', { class: 'small' }, 'Preisänderungen gelten für alle Termine ohne eigenen Preis. Sagt jemand eine Kartenstunde später ab, wird sie nur dann nicht abgezogen, wenn ein anderes Kind den Platz bucht.')),
+      h('p', { class: 'small' }, 'Preisänderungen gelten für alle Termine ohne eigenen Preis. Sagt jemand eine Kartenstunde später ab, wird sie nur dann nicht abgezogen, wenn jemand anderes den Platz bucht.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {
@@ -1143,7 +1143,7 @@ async function logout() {
 
 // ---------------------------------------------------------------- Selbst-Anmeldungen
 function inviteText() {
-  return `Hallo! Hier könnt ihr eure Reitstunden am Schlosshof buchen:\n${familyLink()}\n\nBeim ersten Mal auf „Familie anlegen" tippen und eure Kinder eintragen – ich schalte euch dann frei.\n\nTipp: Seite öffnen und „Zum Startbildschirm hinzufügen" wählen, dann habt ihr die App immer dabei.`;
+  return `Hallo! Hier könnt ihr eure Reitstunden am Schlosshof buchen:\n${familyLink()}\n\nBeim ersten Mal auf „Neu anmelden" tippen und alle eintragen, die reiten (Kinder oder Erwachsene) – ich schalte euch dann frei.\n\nTipp: Seite öffnen und „Zum Startbildschirm hinzufügen" wählen, dann habt ihr die App immer dabei.`;
 }
 
 function pendingCard(p) {
