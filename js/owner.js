@@ -116,9 +116,9 @@ function unpaidCardCard(c) {
       h('div', null, h('strong', null, `${c.rider_name} (${c.family_name})`),
         h('p', { class: 'small' }, `möchte ${c.label} · angefragt ${fmt.when(c.created_at)}`)),
       h('strong', { class: 'price' }, fmt.euro(c.price_euro))),
-    h('p', { class: 'small' }, 'Erst nach deiner Bestätigung kann die Familie Termine mit der Karte buchen.'),
+    h('p', { class: 'small' }, 'Erst nach deiner Bestätigung können mit der Karte Termine gebucht werden.'),
     h('div', { class: 'row' },
-      h('button', { class: 'primary small', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_mark_card_paid', { p_token: token, p_card: c.id, p_paid: true }), 'Karte bestätigt – die Familie kann jetzt buchen.') }, 'Bezahlt – bestätigen'),
+      h('button', { class: 'primary small', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_mark_card_paid', { p_token: token, p_card: c.id, p_paid: true }), 'Karte bestätigt – jetzt kann damit gebucht werden.') }, 'Bezahlt – bestätigen'),
       h('button', {
         class: 'danger small', type: 'button',
         onclick: async (e) => {
@@ -232,7 +232,7 @@ function render() {
   const tabs = [
     { id: 'aufgaben', label: 'Aufgaben', icon: 'tasks', count: taskCount() },
     { id: 'kalender', label: 'Kalender', icon: 'calendar' },
-    { id: 'familien', label: 'Familien', icon: 'people' },
+    { id: 'familien', label: 'Kunden', icon: 'people' },
     { id: 'einstellungen', label: 'Einstellungen', icon: 'gear' },
   ];
   const content = { aufgaben: viewTasks, kalender: viewCalendar, familien: viewFamilies, einstellungen: viewSettings }[tab]();
@@ -272,7 +272,7 @@ function viewTasks() {
 
   if (t.last_minute_questions.length) sections.push(section('Platz frei geworden', t.last_minute_questions.map((q) => h('article', { class: 'card highlight' },
     h('h3', null, `${q.type_label} · ${relDay(q.starts_at)}, ${fmt.time(q.starts_at)} Uhr`),
-    h('p', null, `${q.cancelled_rider} wurde storniert (${q.cancelled_by === 'owner' ? 'von dir' : 'von der Familie'}). Noch ${q.hours_left} Stunden bis Beginn.`),
+    h('p', null, `${q.cancelled_rider} wurde storniert (${q.cancelled_by === 'owner' ? 'von dir' : 'vom Kunden'}). Noch ${q.hours_left} Stunden bis Beginn.`),
     h('div', { class: 'row' },
       h('button', { class: 'accent', type: 'button', onclick: () => lastMinuteDialog(q) }, 'Nachrücker-Aktion anbieten'),
       h('button', { class: 'ghost', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_decide_last_minute', { p_token: token, p_question: q.id, p_accept: false }), 'Keine Aktion – der Platz ist einfach wieder frei.') }, 'Keine Aktion')),
@@ -308,7 +308,7 @@ function viewTasks() {
     h('p', { class: 'small' }, 'Wird bei der nächsten gebuchten Stunde automatisch eingelöst.'),
   ))));
 
-  if (waitingRequests.length) sections.push(section('Warten auf Antwort der Familie', waitingRequests.map((r) => h('article', { class: 'card compact' },
+  if (waitingRequests.length) sections.push(section('Warten auf Antwort', waitingRequests.map((r) => h('article', { class: 'card compact' },
     h('p', null, `${r.rider_name} (${r.family_name}) · ${r.type_label}`),
     h('p', { class: 'small' }, `Dein Vorschlag: ${last(r.proposals).options.map(fmt.when).join(' / ')}`),
   ))));
@@ -377,9 +377,9 @@ function doneCard(d) {
       h('button', { class: 'small ghost', type: 'button', onclick: (e) => reopen(d, e.currentTarget, 'Wieder bei „Zu erledigen“.') }, label));
   } else {
     const why = {
-      anmeldung: 'Ändern unter „Familien“.',
+      anmeldung: 'Ändern unter „Kunden“.',
       storno: d.result === 'bestaetigt' ? 'Rückgängig: die Person im Kalender wieder eintragen.' : 'Der Termin ist vorbei.',
-      karte: 'Mit der Karte sind schon Termine gebucht – ändern unter „Familien“ → Korrigieren.',
+      karte: 'Mit der Karte sind schon Termine gebucht – ändern unter „Kunden“ → Korrigieren.',
       nachruecker: 'Der Platz ist schon vergeben oder der Buchungsschluss vorbei.',
     }[d.kind];
     controls = why ? h('p', { class: 'small muted' }, why) : null;
@@ -498,7 +498,7 @@ function requestCard(r) {
     h('h3', null, `${r.rider_name}${r.age ? ` (${r.age})` : ''} · ${r.family_name}`),
     h('p', { class: 'small' }, `${r.type_label}, ${fmt.minutes(r.duration_min)}`),
     h('div', { class: 'thread' }, r.proposals.map((p) => h('div', { class: p.by === 'owner' ? 'bubble me' : 'bubble' },
-      h('p', { class: 'who' }, p.by === 'owner' ? 'Dein Vorschlag' : 'Wunsch der Familie'),
+      h('p', { class: 'who' }, p.by === 'owner' ? 'Dein Vorschlag' : 'Kundenwunsch'),
       h('ul', null, p.options.map((o) => h('li', null, fmt.when(o)))),
       p.message ? h('p', null, p.message) : null))),
     h('div', { class: 'stack' },
@@ -574,7 +574,7 @@ function ownerSlotCard(s) {
   const details = isOpen ? h('div', { class: 'stack' },
     h('div', { class: 'people' }, active.length ? active.map((b) => bookingRow(s, b, started)) : h('p', { class: 'small' }, 'Noch niemand angemeldet.')),
     cancelled.length ? h('details', null, h('summary', null, `${cancelled.length} storniert`),
-      cancelled.map((b) => h('p', { class: 'small' }, `${b.rider_name} (${b.family_name}) – storniert ${b.cancelled_by === 'owner' ? 'von Kim/Pia' : 'von der Familie'}, ${fmt.when(b.cancelled_at)}${b.late_cancel ? ', kurzfristig' : ''}`))) : null,
+      cancelled.map((b) => h('p', { class: 'small' }, `${b.rider_name} (${b.family_name}) – storniert ${b.cancelled_by === 'owner' ? 'von Kim/Pia' : 'vom Kunden'}, ${fmt.when(b.cancelled_at)}${b.late_cancel ? ', kurzfristig' : ''}`))) : null,
     s.cancelled_at ? null : h('div', { class: 'row' },
       active.length < s.capacity ? h('button', { class: 'small', type: 'button', onclick: () => addRiderDialog(s) }, 'Person eintragen') : null,
       h('button', { class: 'small', type: 'button', onclick: () => slotDialog(s) }, 'Bearbeiten'),
@@ -638,7 +638,7 @@ function bookingRow(s, b, started) {
 
 async function cancelSlot(s, btn) {
   const n = s.bookings.filter((b) => b.status !== 'storniert').length;
-  if (!(await confirmDialog('Termin absagen', `${s.type_label} am ${fmt.when(s.starts_at)} absagen?${n ? ` ${n} Buchung(en) werden storniert – bitte informiere die Familien.` : ''}`, 'Termin absagen', true))) return;
+  if (!(await confirmDialog('Termin absagen', `${s.type_label} am ${fmt.when(s.starts_at)} absagen?${n ? ` ${n} Buchung(en) werden storniert – bitte informiere die Betroffenen.` : ''}`, 'Termin absagen', true))) return;
   act(btn, () => rpc('owner_cancel_slot', { p_token: token, p_slot: s.id }), 'Termin abgesagt.');
 }
 
@@ -833,7 +833,7 @@ function addRiderDialog(s) {
   updCard();
   openDialog({
     title: 'Person eintragen',
-    body: h('div', { class: 'stack' }, h('p', null, `${s.type_label}, ${fmt.when(s.starts_at)}`), field('Reitschüler', sel), cardBox,
+    body: h('div', { class: 'stack' }, h('p', null, `${s.type_label}, ${fmt.when(s.starts_at)}`), field('Person', sel), cardBox,
       h('p', { class: 'small' }, 'Z. B. nach einer telefonischen Anmeldung oder einem ausgemachten Kartentermin. Gilt auch nach Buchungsschluss.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
@@ -859,24 +859,24 @@ function addRiderDialog(s) {
 // ---------------------------------------------------------------- Familien
 let familyFilter = '';
 function viewFamilies() {
-  const search = h('input', { type: 'search', placeholder: 'Familie oder Person suchen', value: familyFilter, 'aria-label': 'Suchen' });
+  const search = h('input', { type: 'search', placeholder: 'Name suchen', value: familyFilter, 'aria-label': 'Suchen' });
   const list = h('div', { class: 'stack' });
   const draw = () => {
     const q = familyFilter.trim().toLowerCase();
     const fams = state.families.filter((f) => !q || f.display_name.toLowerCase().includes(q) || f.riders.some((r) => r.first_name.toLowerCase().includes(q)));
-    clear(list, fams.length ? fams.map(familyCard) : empty('Keine Familie gefunden.'));
+    clear(list, fams.length ? fams.map(familyCard) : empty('Niemand gefunden.'));
   };
   search.addEventListener('input', () => { familyFilter = search.value; draw(); });
   draw();
   return [
-    h('div', { class: 'section-head' }, h('h1', null, 'Familien'), h('button', { class: 'primary', type: 'button', onclick: newFamilyDialog }, 'Familie anlegen')),
+    h('div', { class: 'section-head' }, h('h1', null, 'Kunden'), h('button', { class: 'primary', type: 'button', onclick: newFamilyDialog }, 'Kunde anlegen')),
     search, list,
   ];
 }
 
 function shareText(f) {
   const name = f.riders.find((r) => r.active)?.first_name || f.display_name;
-  return `Hallo! Hier könnt ihr eure Reitstunden am Schlosshof buchen:\n${familyLink()}\n\nName: ${name}\nCode: ${f.code}\n\nTipp: Seite öffnen und „Zum Startbildschirm hinzufügen" wählen, dann habt ihr die App immer dabei.`;
+  return `Hallo! Hier kannst du deine Reitstunden am Schlosshof buchen:\n${familyLink()}\n\nName: ${name}\nCode: ${f.code}\n\nTipp: Seite öffnen und „Zum Startbildschirm hinzufügen" wählen, dann hast du die App immer dabei.`;
 }
 
 async function copy(text, okText) {
@@ -913,20 +913,20 @@ function familyCard(f) {
 }
 
 function newFamilyDialog() {
-  const name = h('input', { maxlength: 80, placeholder: 'z. B. Familie Müller' });
+  const name = h('input', { maxlength: 80, placeholder: 'z. B. Müller oder Familie Müller' });
   const kid = h('input', { maxlength: 40 });
   const year = h('input', { type: 'number', min: 1920, max: new Date().getFullYear(), inputmode: 'numeric' });
   openDialog({
-    title: 'Familie anlegen',
-    body: h('div', { class: 'form-grid' }, field('Familienname', name),
+    title: 'Kunde anlegen',
+    body: h('div', { class: 'form-grid' }, field('Name', name),
       h('div', { class: 'two' }, field('Erste Person: Vorname', kid), field('Geburtsjahr', year)),
-      h('p', { class: 'small' }, 'Weitere Personen (Kinder oder Erwachsene) kannst du danach hinzufügen. Der Zugangscode wird automatisch erzeugt.')),
+      h('p', { class: 'small' }, 'Wer reitet (eine oder mehrere Personen), trägst du danach ein. Der Zugangscode wird automatisch erzeugt.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {
-        label: 'Familie anlegen', class: 'primary',
+        label: 'Kunde anlegen', class: 'primary',
         onClick: async () => {
-          if (!name.value.trim()) throw new Error('Bitte einen Familiennamen eingeben.');
+          if (!name.value.trim()) throw new Error('Bitte einen Namen eingeben.');
           const res = await rpc('owner_save_family', { p_token: token, p_id: null, p_display_name: name.value, p_active: true });
           if (kid.value.trim()) await rpc('owner_save_rider', { p_token: token, p_id: null, p_family: res.id, p_first_name: kid.value, p_birth_year: year.value ? Number(year.value) : null, p_active: true });
           await load();
@@ -938,7 +938,7 @@ function newFamilyDialog() {
   });
 }
 
-function showCode(f) { accessDialog(f, 'Familie angelegt'); }
+function showCode(f) { accessDialog(f, 'Kunde angelegt'); }
 
 // Code nur auf Nachfrage zeigen: zum erneuten Schicken (vergessen, neues Handy) oder neu erzeugen
 function accessDialog(f, title = 'Zugang erneut schicken') {
@@ -947,11 +947,11 @@ function accessDialog(f, title = 'Zugang erneut schicken') {
     body: h('div', { class: 'stack' },
       h('p', null, `Zugangscode für ${f.display_name}:`),
       h('p', null, h('span', { class: 'code', 'aria-label': `Code ${f.code.split('').join(' ')}` }, f.code)),
-      h('p', { class: 'small' }, 'Kopiere den Text mit Link und Code und schick ihn der Familie, z. B. per WhatsApp. Zum Anmelden braucht sie einen Vornamen aus dem Konto oder den Familiennamen plus diesen Code.'),
+      h('p', { class: 'small' }, 'Kopiere den Text mit Link und Code und schick ihn dem Kunden, z. B. per WhatsApp. Zum Anmelden braucht man einen Vornamen aus dem Konto oder den Nachnamen plus diesen Code.'),
       h('div', { class: 'row' }, h('button', {
         class: 'small danger', type: 'button',
         onclick: async (e) => {
-          if (!(await confirmDialog('Neuen Code erstellen', 'Nur nötig, wenn der Code in falsche Hände geraten ist. Der alte Code funktioniert danach nicht mehr, und die Familie wird auf allen Geräten abgemeldet.', 'Neuen Code erstellen', true))) return;
+          if (!(await confirmDialog('Neuen Code erstellen', 'Nur nötig, wenn der Code in falsche Hände geraten ist. Der alte Code funktioniert danach nicht mehr, und das Konto wird auf allen Geräten abgemeldet.', 'Neuen Code erstellen', true))) return;
           const code = await run(e.currentTarget, () => rpc('owner_new_family_code', { p_token: token, p_family: f.id }));
           if (code) { document.querySelector('dialog[open]')?.close(); await load(); accessDialog(state.families.find((x) => x.id === f.id), 'Neuer Code erstellt'); }
         },
@@ -989,18 +989,18 @@ function editFamilyDialog(f) {
   const name = h('input', { maxlength: 80, value: f.display_name });
   const active = h('input', { type: 'checkbox', checked: f.active });
   openDialog({
-    title: 'Familie bearbeiten',
-    body: h('div', { class: 'form-grid' }, field('Familienname', name),
+    title: 'Kunde bearbeiten',
+    body: h('div', { class: 'form-grid' }, field('Name', name),
       h('label', { class: 'check' }, active, 'Aktiv (kann sich anmelden)'),
       h('div', { class: 'row' },
         h('button', {
           class: 'small danger', type: 'button',
           onclick: async (e) => {
-            if (!(await confirmDialog('Familie endgültig löschen', `${f.display_name} mit allen Personen, Buchungen und Stempeln endgültig löschen? Das kann nicht rückgängig gemacht werden.`, 'Endgültig löschen', true))) return;
-            const ok = await run(e.currentTarget, () => rpc('owner_delete_family', { p_token: token, p_family: f.id }), 'Familie gelöscht.');
+            if (!(await confirmDialog('Kunde endgültig löschen', `${f.display_name} mit allen Personen, Buchungen und Stempeln endgültig löschen? Das kann nicht rückgängig gemacht werden.`, 'Endgültig löschen', true))) return;
+            const ok = await run(e.currentTarget, () => rpc('owner_delete_family', { p_token: token, p_family: f.id }), 'Kunde gelöscht.');
             if (ok !== undefined) { document.querySelector('dialog[open]')?.close(); load(); }
           },
-        }, 'Familie löschen'))),
+        }, 'Kunde löschen'))),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       { label: 'Speichern', class: 'primary', onClick: async () => { await rpc('owner_save_family', { p_token: token, p_id: f.id, p_display_name: name.value, p_active: active.checked }); toast('Gespeichert.'); load(); } },
@@ -1079,7 +1079,7 @@ function settingsSections() {
       h('button', { class: 'primary', type: 'button', onclick: () => programDialog() }, 'Treueprogramm anlegen'),
     ],
     ankuendigungen: [
-      h('p', { class: 'small muted' }, 'Ankündigungen sehen alle Familien oben in ihrer App.'),
+      h('p', { class: 'small muted' }, 'Ankündigungen sehen alle Kunden oben in ihrer App.'),
       state.announcements.length ? state.announcements.map((a) => h('article', { class: 'card compact' },
         h('div', { class: 'spread' },
           h('div', null, h('strong', null, a.title), a.body ? h('p', { class: 'small' }, a.body) : null,
@@ -1127,7 +1127,7 @@ function cardProductDialog(p) {
     const n = normal.value !== '' ? Number(normal.value) : a;
     const pr = Number(price.value || 0);
     preview.textContent = n != null && price.value !== '' && n > pr
-      ? `Kunden sehen: statt ${fmt.euro(n)} nur ${fmt.euro(pr)} – ihr spart ${fmt.euro(n - pr)}.`
+      ? `Kunden sehen: statt ${fmt.euro(n)} nur ${fmt.euro(pr)} – du sparst ${fmt.euro(n - pr)}.`
       : 'Ohne Ersparnis-Hinweis (Vergleichspreis fehlt oder ist nicht höher als der Kartenpreis).';
   };
   [type, lessons, price, normal].forEach((el) => { el.addEventListener('input', update); el.addEventListener('change', update); });
@@ -1140,7 +1140,7 @@ function cardProductDialog(p) {
       preview,
       field('Beschreibung (freiwillig)', desc, 'Sehen die Kunden bei der Karte.'),
       h('label', { class: 'check' }, active, 'Kunden können diese Karte anfragen'),
-      h('p', { class: 'small' }, 'Die Kunden fragen die Karte in der App an (oder du legst sie unter „Familien“ direkt an). Sobald sie bezahlt ist, werden die Termine gebucht – von den Kunden selbst oder von dir. Die Reitstundenkarte ist unabhängig vom Treueprogramm. Änderungen gelten nur für neue Karten.')),
+      h('p', { class: 'small' }, 'Die Kunden fragen die Karte in der App an (oder du legst sie unter „Kunden“ direkt an). Sobald sie bezahlt ist, werden die Termine gebucht – von den Kunden selbst oder von dir. Die Reitstundenkarte ist unabhängig vom Treueprogramm. Änderungen gelten nur für neue Karten.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {
@@ -1288,7 +1288,7 @@ async function logout() {
 
 // ---------------------------------------------------------------- Selbst-Anmeldungen
 function inviteText() {
-  return `Hallo! Hier könnt ihr eure Reitstunden am Schlosshof buchen:\n${familyLink()}\n\nBeim ersten Mal auf „Neu anmelden" tippen und alle eintragen, die reiten (Kinder oder Erwachsene) – ich schalte euch dann frei.\n\nTipp: Seite öffnen und „Zum Startbildschirm hinzufügen" wählen, dann habt ihr die App immer dabei.`;
+  return `Hallo! Hier kannst du deine Reitstunden am Schlosshof buchen:\n${familyLink()}\n\nBeim ersten Mal auf „Neu anmelden" tippen und alle eintragen, die reiten möchten – ob nur du selbst, dein Kind oder mehrere Personen. Ich schalte dich dann frei.\n\nTipp: Seite öffnen und „Zum Startbildschirm hinzufügen" wählen, dann hast du die App immer dabei.`;
 }
 
 function pendingCard(p) {
