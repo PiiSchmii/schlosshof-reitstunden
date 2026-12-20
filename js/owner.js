@@ -575,10 +575,14 @@ function ownerSlotCard(s) {
     h('div', { class: 'people' }, active.length ? active.map((b) => bookingRow(s, b, started)) : h('p', { class: 'small' }, 'Noch niemand angemeldet.')),
     cancelled.length ? h('details', null, h('summary', null, `${cancelled.length} storniert`),
       cancelled.map((b) => h('p', { class: 'small' }, `${b.rider_name} (${b.family_name}) – storniert ${b.cancelled_by === 'owner' ? 'von Kim/Pia' : 'vom Kunden'}, ${fmt.when(b.cancelled_at)}${b.late_cancel ? ', kurzfristig' : ''}`))) : null,
-    s.cancelled_at ? null : h('div', { class: 'row' },
-      active.length < s.capacity ? h('button', { class: 'small', type: 'button', onclick: () => addRiderDialog(s) }, 'Person eintragen') : null,
+    s.cancelled_at ? h('div', { class: 'row' },
+      h('button', { class: 'small', type: 'button', onclick: (e) => restoreSlot(s, e.currentTarget) }, 'Absage zurücknehmen'),
+      h('button', { class: 'small danger', type: 'button', onclick: (e) => deleteSlot(s, e.currentTarget) }, 'Ganz löschen'))
+    : h('div', { class: 'row' },
+      h('button', { class: 'small', type: 'button', onclick: () => addRiderDialog(s) }, 'Person eintragen'),
       h('button', { class: 'small', type: 'button', onclick: () => slotDialog(s) }, 'Bearbeiten'),
-      h('button', { class: 'small danger', type: 'button', onclick: (e) => cancelSlot(s, e.currentTarget) }, 'Termin absagen')),
+      h('button', { class: 'small danger', type: 'button', onclick: (e) => cancelSlot(s, e.currentTarget) }, 'Termin absagen'),
+      h('button', { class: 'small danger', type: 'button', onclick: (e) => deleteSlot(s, e.currentTarget) }, 'Ganz löschen')),
   ) : null;
 
   return h('article', { class: s.cancelled_at ? 'card cancelled' : 'card' },
@@ -614,7 +618,12 @@ function bookingRow(s, b, started) {
     controls = h('div', { class: 'row' },
       h('button', { class: b.attendance === 'war_da' ? 'small done' : 'small', type: 'button', 'aria-pressed': String(b.attendance === 'war_da'), onclick: (e) => setAttendance(b.id, 'war_da', e.currentTarget) }, attLabels(b.id).yes),
       h('button', { class: b.attendance === 'war_nicht_da' ? 'small done' : 'small', type: 'button', 'aria-pressed': String(b.attendance === 'war_nicht_da'), onclick: (e) => setAttendance(b.id, 'war_nicht_da', e.currentTarget) }, attLabels(b.id).no),
-      b.attendance !== 'offen' ? h('button', { class: 'small ghost', type: 'button', onclick: (e) => setAttendance(b.id, 'offen', e.currentTarget) }, 'Rückgängig') : null);
+      b.attendance !== 'offen' ? h('button', { class: 'small ghost', type: 'button', onclick: (e) => setAttendance(b.id, 'offen', e.currentTarget) }, 'Rückgängig') : null,
+      b.attendance === 'offen' ? h('button', { class: 'small ghost', type: 'button', onclick: async (e) => {
+        if (await confirmDialog('Austragen', `${b.rider_name} aus diesem Termin austragen? (Z. B. wenn versehentlich eingetragen.)`, 'Austragen', true)) {
+          act(e.currentTarget, () => rpc('owner_cancel_booking', { p_token: token, p_booking: b.id }), 'Ausgetragen.');
+        }
+      } }, 'Austragen') : null);
   } else {
     controls = h('div', { class: 'row' }, h('button', {
       class: 'small danger', type: 'button',
@@ -640,6 +649,22 @@ async function cancelSlot(s, btn) {
   const n = s.bookings.filter((b) => b.status !== 'storniert').length;
   if (!(await confirmDialog('Termin absagen', `${s.type_label} am ${fmt.when(s.starts_at)} absagen?${n ? ` ${n} Buchung(en) werden storniert – bitte informiere die Betroffenen.` : ''}`, 'Termin absagen', true))) return;
   act(btn, () => rpc('owner_cancel_slot', { p_token: token, p_slot: s.id }), 'Termin abgesagt.');
+}
+
+async function restoreSlot(s, btn) {
+  if (!(await confirmDialog('Absage zurücknehmen', `${s.type_label} am ${fmt.when(s.starts_at)} wieder freigeben? Der Termin ist dann wieder buchbar. Wer vorher gebucht war, ist weiterhin storniert und muss neu eingetragen werden.`, 'Wieder freigeben'))) return;
+  act(btn, () => rpc('owner_restore_slot', { p_token: token, p_slot: s.id }), 'Termin ist wieder buchbar.');
+}
+
+async function deleteSlot(s, btn) {
+  const n = s.bookings.filter((b) => b.status !== 'storniert').length;
+  const text = `${s.type_label} am ${fmt.when(s.starts_at)} ganz aus dem Kalender löschen?`
+    + (n ? ` ${n} Buchung(en) werden storniert – bitte informiere die Betroffenen. Kartenstunden gehen auf die Karte zurück.` : '')
+    + (s.series_id ? ' Nur dieser eine Termin wird gelöscht, die übrigen Termine der Serie bleiben.' : '')
+    + ' Das kann nicht rückgängig gemacht werden.';
+  if (!(await confirmDialog('Termin ganz löschen', text, 'Endgültig löschen', true))) return;
+  openSlots.delete(s.id);
+  act(btn, () => rpc('owner_delete_slot', { p_token: token, p_slot: s.id }), 'Termin gelöscht.');
 }
 
 function typeSelect(selected, onlyActive = true) {
@@ -831,16 +856,25 @@ function addRiderDialog(s) {
   };
   sel.addEventListener('change', updCard);
   updCard();
+  const isFull = s.taken >= s.capacity;
+  const addSeat = h('input', { type: 'checkbox', checked: true });
+  const seatBox = isFull ? h('label', { class: 'check' }, addSeat,
+    h('span', null, `Termin ist voll – einen Platz dazu (dann ${s.capacity + 1} statt ${s.capacity} Plätze)`)) : null;
   openDialog({
     title: 'Person eintragen',
-    body: h('div', { class: 'stack' }, h('p', null, `${s.type_label}, ${fmt.when(s.starts_at)}`), field('Person', sel), cardBox,
-      h('p', { class: 'small' }, 'Z. B. nach einer telefonischen Anmeldung oder einem ausgemachten Kartentermin. Gilt auch nach Buchungsschluss.')),
+    body: h('div', { class: 'stack' }, h('p', null, `${s.type_label}, ${fmt.when(s.starts_at)}`), field('Person', sel), seatBox, cardBox,
+      h('p', { class: 'small' }, 'Z. B. nach einer telefonischen Anmeldung oder einem ausgemachten Kartentermin. Geht jederzeit – auch nach Buchungsschluss oder nachträglich.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {
         label: 'Eintragen', class: 'primary',
         onClick: async () => {
           if (!sel.value) throw new Error('Bitte eine Person wählen.');
+          if (isFull) {
+            if (!addSeat.checked) throw new Error('Der Termin ist voll. Setze den Haken für einen Platz mehr.');
+            await rpc('owner_save_slot', { p_token: token, p_id: s.id, p_lesson_type: s.lesson_type_id, p_starts_at: s.starts_at,
+              p_ends_at: s.ends_at, p_capacity: s.capacity + 1, p_price_euro: s.price_euro, p_note: s.note });
+          }
           const c = usableCardFor(sel.value, s.lesson_type_id);
           if (c && useCard.checked) {
             await rpc('owner_book_card', { p_token: token, p_card: c.id, p_slot: s.id });

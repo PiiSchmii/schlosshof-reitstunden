@@ -20,6 +20,7 @@ const MESSAGES = {
   ZU_VIELE_OFFENE_KARTEN: 'Es sind schon mehrere Karten noch nicht bezahlt. Bitte zuerst mit Kim klären.',
   TERMIN_NICHT_GEFUNDEN: 'Diesen Termin gibt es nicht mehr.',
   TERMIN_VORBEI: 'Dieser Termin hat schon begonnen.',
+  TERMIN_HAT_VERLAUF: 'Bei diesem Termin ist schon Anwesenheit, ein Stempel oder eine Einlösung eingetragen. Damit Karten und Stempel stimmen, kann er nicht gelöscht werden – du kannst ihn aber absagen.',
   REITSCHUELER_NICHT_GEFUNDEN: 'Person nicht gefunden.',
   BUCHUNG_NICHT_GEFUNDEN: 'Diese Buchung gibt es nicht mehr.',
   WUNSCH_SCHON_OFFEN: 'Du hast schon einen offenen Terminwunsch.',
