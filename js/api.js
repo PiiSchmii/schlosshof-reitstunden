@@ -46,6 +46,7 @@ const MESSAGES = {
   NICHT_FREIGEGEBEN: 'Dein Zugang ist noch nicht freigeschaltet. Kim meldet sich.',
   ZU_VIELE_ANMELDUNGEN: 'Gerade sind sehr viele Anmeldungen offen. Bitte später noch einmal versuchen oder Kim direkt fragen.',
   NAME_UNGUELTIG: 'Bitte einen Nachnamen eingeben (2 bis 60 Zeichen).',
+  VORNAME_UNGUELTIG: 'Bitte für jede Person einen Vornamen eingeben (höchstens 40 Zeichen).',
   KINDER_UNGUELTIG: 'Bitte für jede Person Vorname und Geburtsjahr (vierstellig) eingeben.',
   UNGUELTIG: 'Ungültige Eingabe.',
 };

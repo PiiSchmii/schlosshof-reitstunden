@@ -11,6 +11,8 @@ let token = null;
 let state = null;
 let tab = 'termine';
 let loading = false;
+let bookedView = 'gebucht'; // gebucht | vergangen
+let cardView = 'meine'; // meine | moeglich
 
 const DISMISSED_KEY = 'schlosshof.dismissed';
 const dismissed = new Set(JSON.parse(localStorage.getItem(DISMISSED_KEY) || '[]'));
@@ -177,7 +179,6 @@ function renderPending() {
     h('header', { class: 'topbar' },
       h('img', { src: LOGO, alt: '' }),
       h('div', { class: 'title' }, h('strong', null, 'Schlosshof Reitstunden'), h('span', null, state.family.name)),
-      h('button', { type: 'button', onclick: logout }, 'Abmelden'),
     ),
     h('main', null,
       h('div', { class: 'card' },
@@ -201,30 +202,84 @@ function render() {
     { id: 'termine', label: 'Termine', icon: 'calendar' },
     { id: 'meine', label: 'Gebucht', icon: 'list' },
     { id: 'karte', label: 'Karten', icon: 'shoe' },
-    { id: 'treue', label: 'Treue', icon: 'gift' },
     { id: 'wunsch', label: 'Wunsch', icon: 'chat', count: wishWaiting ? 1 : 0 },
+    { id: 'konto', label: 'Konto', icon: 'people' },
   ];
 
   const content = {
-    termine: viewSlots, meine: viewBookings, karte: viewCards, treue: viewLoyalty, wunsch: viewWish,
+    termine: viewSlots, meine: viewBookings, karte: viewCards, wunsch: viewWish, konto: viewAccount,
   }[tab]();
 
   clear(root, h('div', { class: 'app' },
     h('header', { class: 'topbar' },
       h('img', { src: LOGO, alt: '' }),
       h('div', { class: 'title' }, h('strong', null, 'Schlosshof Reitstunden'), h('span', null, state.family.name)),
-      h('button', { type: 'button', onclick: logout }, 'Abmelden'),
     ),
     h('main', null, viewAnnouncements(), content),
     h('nav', { class: 'tabbar', 'aria-label': 'Bereiche' }, h('div', { class: 'inner' },
       tabs.map((t) => h('button', {
         type: 'button',
         'aria-current': tab === t.id ? 'page' : null,
-        onclick: () => { tab = t.id; render(); window.scrollTo(0, 0); },
+        onclick: () => { tab = t.id; bookedView = 'gebucht'; render(); window.scrollTo(0, 0); },
       }, icon(t.icon), t.label, t.count ? h('span', { class: 'count', 'aria-label': 'neu' }, String(t.count)) : null)),
     )),
   ));
   window.scrollTo(0, y);
+}
+
+// Umschalter mit zwei Möglichkeiten (links/rechts)
+function switcher(label, options, current, onPick) {
+  return h('div', { class: 'segmented', role: 'group', 'aria-label': label }, options.map(([id, text]) => h('button', {
+    type: 'button', 'aria-pressed': String(current === id), onclick: () => { onPick(id); render(); },
+  }, text)));
+}
+
+// ---------------------------------------------------------------- Konto
+function viewAccount() {
+  return [
+    h('h1', null, 'Mein Konto'),
+    h('article', { class: 'card' },
+      h('div', null, h('p', { class: 'small muted' }, 'Name'), h('h2', null, state.family.name)),
+      h('div', null, h('p', { class: 'small muted' }, state.riders.length === 1 ? 'Wer reitet' : 'Wer reitet mit'),
+        state.riders.length
+          ? h('ul', { class: 'plain' }, state.riders.map((r) => h('li', null, h('strong', null, r.first_name), r.age != null ? ` · ${r.age} Jahre` : '')))
+          : h('p', null, 'Noch niemand eingetragen.')),
+      h('button', { class: 'block', type: 'button', onclick: renameDialog }, 'Name ändern'),
+      h('p', { class: 'small' }, 'Kommt eine Person dazu, reitet jemand nicht mehr mit oder stimmt das Alter nicht? Dann sag bitte Kim Bescheid.')),
+    h('article', { class: 'card' },
+      h('h2', null, 'Auf einem zweiten Gerät anmelden'),
+      h('p', null, 'Öffne die App auf dem anderen Gerät und melde dich mit deinem Namen und deinem persönlichen Code an. Du siehst dort dieselben Buchungen und Karten.'),
+      h('p', { class: 'small' }, 'Code vergessen? Kim kann ihn dir noch einmal schicken.')),
+    h('button', { class: 'block', type: 'button', onclick: logout }, 'Auf diesem Gerät abmelden'),
+  ];
+}
+
+function renameDialog() {
+  const famName = h('input', { autocomplete: 'off', maxlength: 60, value: state.family.name });
+  const people = state.riders.map((r) => ({ id: r.id, input: h('input', { autocomplete: 'off', maxlength: 40, value: r.first_name }) }));
+  openDialog({
+    title: 'Name ändern',
+    body: h('div', { class: 'form-grid' },
+      field('Nachname', famName),
+      people.map((p, i) => field(people.length > 1 ? `Vorname (Person ${i + 1})` : 'Vorname', p.input)),
+      h('p', { class: 'small' }, 'Buchungen, Karten und Stempel bleiben erhalten. Dein Code bleibt gleich – beim nächsten Anmelden gilt der neue Name.'),
+      h('p', { class: 'small' }, 'Kommt eine Person dazu oder reitet jemand nicht mehr mit? Dann sag bitte Kim Bescheid.')),
+    actions: [
+      { label: 'Abbrechen', class: 'ghost' },
+      {
+        label: 'Speichern', class: 'primary',
+        onClick: async () => {
+          await rpc('family_rename', {
+            p_token: token, p_family_name: famName.value,
+            p_riders: people.map((p) => ({ id: p.id, first_name: p.input.value })),
+          });
+          session.set('family', { token, name: famName.value.trim() });
+          toast('Name gespeichert.');
+          load();
+        },
+      },
+    ],
+  });
 }
 
 async function logout() {
@@ -428,8 +483,11 @@ function viewBookings() {
   const past = all.filter((b) => !b.is_future).reverse();
   return [
     h('h1', null, 'Meine Stunden'),
-    future.length ? future.map(bookingCard) : empty('Du hast gerade keine Stunden gebucht.'),
-    past.length ? [h('h2', { class: 'day-label' }, 'Vergangene Stunden (30 Tage)'), past.map(bookingCard)] : null,
+    switcher('Stunden anzeigen', [['gebucht', 'Gebucht'], ['vergangen', 'Vergangen']], bookedView, (v) => { bookedView = v; }),
+    bookedView === 'gebucht'
+      ? (future.length ? future.map(bookingCard) : empty('Du hast gerade keine Stunden gebucht.'))
+      : [h('p', { class: 'muted small' }, 'Deine Stunden der letzten 2 Monate, die neueste zuerst.'),
+        past.length ? past.map(bookingCard) : empty('In den letzten 2 Monaten gab es keine Stunden.')],
   ];
 }
 
@@ -458,7 +516,7 @@ function bookingCard(b) {
     }
   }
   if (card) {
-    if (!b.is_future) status = { war_da: h('span', { class: 'pill free' }, 'Stattgefunden – abgehakt'), war_nicht_da: h('span', { class: 'pill info' }, 'Nicht stattgefunden – nicht abgezogen'), offen: h('span', { class: 'pill full' }, 'Kim hakt die Stunde noch ab') }[b.attendance] || null;
+    if (!b.is_future) status = { war_da: h('span', { class: 'pill free' }, 'Stattgefunden – abgestempelt'), war_nicht_da: h('span', { class: 'pill info' }, 'Nicht stattgefunden – nicht abgezogen'), offen: h('span', { class: 'pill full' }, 'Kim stempelt die Stunde noch ab') }[b.attendance] || null;
   } else if (b.is_future) {
     if (b.status === 'storno_angefragt') {
       status = h('span', { class: 'pill warn' }, 'Stornierung angefragt – Kim entscheidet');
@@ -513,7 +571,7 @@ async function cancelCard(b, card, ci, btn) {
   const ok = await confirmDialog('Kartenstunde absagen',
     early
       ? `Stunde von ${b.rider_name} am ${fmt.when(b.starts_at)} absagen? Die Stunde bleibt auf deiner ${card.label} – du kannst dafür einen anderen Termin buchen.`
-      : `Die Stunde von ${b.rider_name} am ${fmt.when(b.starts_at)} ist kurzfristig. Der Platz wird für andere frei. Bucht ihn noch jemand anderes, wird bei dir nichts abgezogen. Bucht ihn niemand, wird die Stunde auf deiner Karte abgehakt.`,
+      : `Die Stunde von ${b.rider_name} am ${fmt.when(b.starts_at)} ist kurzfristig. Der Platz wird für andere frei. Bucht ihn noch jemand anderes, wird bei dir nichts abgezogen. Bucht ihn niemand, wird die Stunde auf deiner Karte abgestempelt.`,
     'Absagen', true);
   if (!ok) return;
   const res = await run(btn, () => rpc('family_cancel', { p_token: token, p_booking: b.id }), 'Abgesagt – der Platz ist jetzt für andere frei.');
@@ -543,40 +601,50 @@ function productCard(p) {
     h('button', { class: 'primary block', type: 'button', onclick: () => buyCardFlow(p) }, `${p.label} anfragen`));
 }
 function viewCards() {
-  const products = state.card_products || [];
   return [
-    h('h1', null, 'Reitstundenkarten'),
-    h('p', { class: 'muted' }, 'Mit einer Karte bezahlst du mehrere Stunden im Voraus. Die Termine buchst du selbst oder machst sie mit Kim aus. Ist die Karte aufgebraucht, kannst du einfach eine neue anfragen.'),
-    cards().map(riderCardView),
-    products.length ? [h('h2', { class: 'day-label' }, 'Karte anfragen'), products.map(productCard)]
-      : (cards().length ? null : empty('Gerade bietet Kim keine Reitstundenkarten an.')),
+    h('h1', null, 'Karten'),
+    switcher('Karten anzeigen', [['meine', 'Meine Karten'], ['moeglich', 'Mögliche Karten']], cardView, (v) => { cardView = v; }),
+    cardView === 'meine' ? viewMyCards() : viewOfferedCards(),
   ];
 }
 
-// ---------------------------------------------------------------- Treueprogramm (Stempelkarte)
-function viewLoyalty() {
+function viewMyCards() {
+  if (cards().length) return cards().map(riderCardView);
+  return [
+    empty('Du hast gerade keine Karte.'),
+    h('button', { class: 'primary block', type: 'button', onclick: () => { cardView = 'moeglich'; render(); window.scrollTo(0, 0); } }, 'Mögliche Karten ansehen'),
+  ];
+}
+
+// Alles, was Kim gerade anbietet: Reitstundenkarten zum Anfragen, darunter laufende Treueprogramme
+function viewOfferedCards() {
+  const products = state.card_products || [];
   const loyalty = state.loyalty || [];
   return [
-    h('h1', null, 'Treue'),
-    h('p', { class: 'muted' }, 'Das ist ein Extra-Bonus von Kim: Einen Stempel gibt es, wenn Kim nach der Stunde bestätigt, dass du da warst. Reiten mehrere Personen über dein Konto, sammelt ihr gemeinsam. Stunden von Reitstundenkarten zählen hier nicht.'),
-    loyalty.length ? loyalty.map(loyaltyCard) : empty('Gerade läuft kein Treueprogramm.'),
+    products.length
+      ? [h('p', { class: 'muted' }, 'Mit einer Karte bezahlst du mehrere Stunden im Voraus. Die Termine buchst du selbst oder machst sie mit Kim aus.'), products.map(productCard)]
+      : empty('Gerade bietet Kim keine Karten an.'),
+    loyalty.length ? [
+      h('h2', { class: 'day-label' }, 'Treuekarte – gibt es gratis dazu'),
+      h('p', { class: 'muted small' }, 'Du musst nichts anfragen: Einen Stempel gibt es, wenn Kim nach der Stunde bestätigt, dass du da warst. Reiten mehrere Personen über dein Konto, sammelt ihr gemeinsam. Stunden von Reitstundenkarten zählen hier nicht.'),
+      loyalty.map(loyaltyCard)] : null,
   ];
 }
 
 function cardLine(b) {
   if (b.status === 'storniert') {
-    return { zurueck: 'abgesagt – nicht abgezogen', offen: 'kurzfristig abgesagt – wartet, ob jemand anderes den Platz bucht', verfallen: 'kurzfristig abgesagt, niemand nachgerückt – abgehakt' }[b.card_credit] || 'abgesagt';
+    return { zurueck: 'abgesagt – nicht abgezogen', offen: 'kurzfristig abgesagt – wartet, ob jemand anderes den Platz bucht', verfallen: 'kurzfristig abgesagt, niemand nachgerückt – abgestempelt' }[b.card_credit] || 'abgesagt';
   }
   if (b.is_future) return 'gebucht';
-  return { war_da: 'stattgefunden – abgehakt', war_nicht_da: 'nicht stattgefunden – nicht abgezogen' }[b.attendance] || 'Kim hakt noch ab';
+  return { war_da: 'stattgefunden – abgestempelt', war_nicht_da: 'nicht stattgefunden – nicht abgezogen' }[b.attendance] || 'Kim stempelt noch ab';
 }
 
 function riderCardView(c) {
   const s = c.summary;
-  // Nummerierte Felder (keine Stempel – die gibt es nur beim Treueprogramm)
+  // Nummerierte Felder; genommene Stunden bekommen das Schlosshof-Logo als Stempel
   const boxes = Array.from({ length: s.total }, (_, i) => h('div', {
     class: i < s.used ? 'lesson-box done' : (i < s.used + s.booked + s.waiting ? 'lesson-box booked' : 'lesson-box'), 'aria-hidden': 'true',
-  }, i < s.used ? '✓' : String(i + 1)));
+  }, i < s.used ? h('img', { src: LOGO, alt: '' }) : String(i + 1)));
   const product = (state.card_products || []).find((p) => p.id === c.product_id);
   const usedUp = c.paid && s.used >= s.total;
   return h('article', { class: 'card' },
@@ -625,7 +693,7 @@ async function buyCardFlow(p) {
       },
     ],
   });
-  if (ok === true) { await load(); toast('Anfrage an Kim geschickt.'); }
+  if (ok === true) { tab = 'karte'; cardView = 'meine'; await load(); window.scrollTo(0, 0); toast('Anfrage an Kim geschickt.'); }
 }
 
 async function bookWithCardFlow(c) {
