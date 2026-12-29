@@ -56,7 +56,8 @@ export function pushControls({ role, token, hint }) {
     if (!cfg || !cfg.public_key) throw new Error('Der Mitteilungs-Dienst ist noch nicht bereit.');
     const reg = (await registration()) || await navigator.serviceWorker.register(new URL('sw.js', ROOT).href, { scope: ROOT.pathname });
     await reg.update().catch(() => {});
-    await navigator.serviceWorker.ready;
+    // Ohne aktiven Hintergrund-Dienst würde das Warten nie enden: nach 15 Sekunden verständlich abbrechen
+    await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => { setTimeout(() => no(new Error('Das hat nicht geklappt. Bitte schließe die App ganz, öffne sie neu und versuche es noch einmal.')), 15000); })]);
     const sub = (await reg.pushManager.getSubscription())
       || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(cfg.public_key) });
     const j = sub.toJSON();
