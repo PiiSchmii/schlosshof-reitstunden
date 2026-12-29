@@ -2,10 +2,10 @@
 import { rpc, session, setUnauthorizedHandler } from './api.js';
 import {
   LOGO, h, clear, icon, fmt, relDay, groupByDay, toast, openDialog, confirmDialog, run, field, empty,
-  toLocalInput, fromLocalInput, ALLOWED_DISCOUNTS, priceWithRewards, priceLine, cancelThread,
+  toLocalInput, fromLocalInput, ALLOWED_DISCOUNTS, priceWithRewards, priceLine, cancelThread, payBadge,
 } from './ui.js';
 import { pushControls } from './push.js';
-import { calendarView, dayList, rangeOf, savedView, saveView, startOfDay } from './calendar.js';
+import { calendarView, dayList, rangeOf, savedView, saveView, startOfDay, isoDay, FREE_LEGEND } from './calendar.js';
 
 let root;
 let token = null;
@@ -48,17 +48,19 @@ async function load() {
   if (loading) return;
   loading = true;
   try {
-    const [s, pending, prices, cards, done, cancelCases] = await Promise.all([
+    const [s, pending, prices, cards, done, cancelCases, info] = await Promise.all([
       rpc('owner_state', { p_token: token, p_from: ocalRange().from.toISOString(), p_to: ocalRange().to.toISOString() }),
       rpc('owner_pending_families', { p_token: token }),
       rpc('owner_price_info', { p_token: token }),
       rpc('owner_cards_state', { p_token: token }),
       rpc('owner_done_tasks', { p_token: token }),
       rpc('owner_cancel_cases', { p_token: token }),
+      rpc('owner_series_info', { p_token: token }),
     ]);
     state = s;
     state.done = done || [];
     state.cases = cancelCases || [];
+    state.info = info || { free_days: [], due: [], rounds: [] };
     // Muss bezahlt werden oder wird noch im Storno-Chat geklärt: keine Frage nach der Teilnahme
     state.tasks.attendance = state.tasks.attendance.filter((a) => { const c = caseOf(a.booking_id); return !(c && (c.outcome === 'bezahlen' || !c.outcome)); });
     state.pending = pending || [];
@@ -105,7 +107,8 @@ function renderLogin(message) {
 function taskCount() {
   const t = state.tasks;
   return state.pending.length + t.last_minute_questions.length + openCases().length + t.attendance.length
-    + t.requests.filter((r) => r.last_by === 'familie').length + t.redemptions.length + unpaidCards().length;
+    + t.requests.filter((r) => r.last_by === 'familie').length + t.redemptions.length + newCards().length + payCards().length
+    + state.info.due.length + (movableHint() ? 1 : 0);
 }
 
 // Storno-Chat: Kim ist dran, oder die Stunde ist vorbei und es kam keine Antwort mehr
@@ -114,30 +117,68 @@ const isOver = (c) => new Date(c.starts_at) <= new Date();
 const openCases = () => state.cases.filter((c) => !c.outcome && c.status !== 'storniert' && (c.turn === 'owner' || isOver(c)));
 const waitingCases = () => state.cases.filter((c) => !c.outcome && c.status !== 'storniert' && c.turn === 'kunde' && !isOver(c));
 
-const unpaidCards = () => state.cardInfo.cards.filter((c) => !c.paid_at);
+// Bezahlung: nach jeder stattgefundenen Stunde fragen, bis alles bezahlt ist; neue Karten einmal ansehen
+const payCards = () => state.cardInfo.cards.filter((c) => !c.paid_at && c.pay_due);
+const newCards = () => state.cardInfo.cards.filter((c) => !c.paid_at && !c.seen && !c.pay_due);
+const openEuro = (c) => Number(c.price_euro) - Number(c.paid_euro || 0);
 const leadText = (min) => (min <= 0 ? 'bis Beginn' : `bis ${fmt.minutes(min)} vorher`);
 const cardStatus = (c) => {
   const s = c.summary;
   return `${s.used} abgehakt · ${s.booked} gebucht${s.waiting ? ` · ${s.waiting} kurzfristig abgesagt (wartet auf Nachrücker)` : ''}${s.available ? ` · ${s.available} noch frei` : ''} – von ${s.total}`;
 };
 
-function unpaidCardCard(c) {
+const payCard = (c, kind, amount) => rpc('owner_card_payment', { p_token: token, p_card: c.id, p_kind: kind, p_amount: amount ?? null });
+async function rejectCard(c, btn) {
+  const n = c.summary.booked;
+  if (!(await confirmDialog('Karte ablehnen', `${c.label} von ${c.rider_name} ablehnen?${n ? ` Alle kommenden Termine dieser Karte (${n}) werden abgesagt und die Plätze sind wieder frei.` : ''}${Number(c.paid_euro) > 0 ? ` Achtung: ${fmt.euro(c.paid_euro)} wurden schon bezahlt.` : ''}`, 'Karte ablehnen', true))) return;
+  act(btn, () => rpc('owner_cancel_card', { p_token: token, p_card: c.id }), 'Karte abgelehnt, die Plätze sind wieder frei.');
+}
+const cardHead = (c, sub) => h('div', { class: 'spread' },
+  h('div', null, h('strong', null, `${c.rider_name} (${c.family_name})`), h('p', { class: 'small' }, sub)),
+  h('strong', { class: 'price' }, fmt.euro(c.price_euro)));
+
+function newCardCard(c) {
   return h('article', { class: 'card compact' },
-    h('div', { class: 'spread' },
-      h('div', null, h('strong', null, `${c.rider_name} (${c.family_name})`),
-        h('p', { class: 'small' }, `möchte ${c.label} · angefragt ${fmt.when(c.created_at)}`)),
-      h('strong', { class: 'price' }, fmt.euro(c.price_euro))),
-    h('p', { class: 'small' }, 'Erst nach deiner Bestätigung können mit der Karte Termine gebucht werden.'),
+    cardHead(c, `${c.label} · ${fmt.when(c.created_at)}${Number(c.discount_pct) > 0 ? ` · ${Number(c.discount_pct)} % Stammkunden-Rabatt` : ''}`),
+    h('p', { class: 'small' }, `${c.summary.booked} von ${c.lessons} Terminen gebucht. Nach der ersten Stunde wirst du nach der Bezahlung gefragt.`),
     h('div', { class: 'row' },
-      h('button', { class: 'primary small', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_mark_card_paid', { p_token: token, p_card: c.id, p_paid: true }), 'Karte bestätigt – jetzt kann damit gebucht werden.') }, 'Bezahlt – bestätigen'),
-      h('button', {
-        class: 'danger small', type: 'button',
-        onclick: async (e) => {
-          if (await confirmDialog('Kartenanfrage ablehnen', `Anfrage von ${c.rider_name} (${c.label}) ablehnen?`, 'Ablehnen', true)) {
-            act(e.currentTarget, () => rpc('owner_cancel_card', { p_token: token, p_card: c.id }), 'Anfrage abgelehnt.');
-          }
-        },
-      }, 'Ablehnen')));
+      h('button', { class: 'primary small', type: 'button', onclick: (e) => act(e.currentTarget, () => payCard(c, 'gesehen'), 'In Ordnung.') }, 'In Ordnung'),
+      h('button', { class: 'small', type: 'button', onclick: () => payDialog(c) }, 'Schon bezahlt?'),
+      h('button', { class: 'danger small', type: 'button', onclick: (e) => rejectCard(c, e.currentTarget) }, 'Ablehnen')));
+}
+
+function payTaskCard(c) {
+  return h('article', { class: 'card compact' },
+    cardHead(c, `${c.label} · ${c.done_count} von ${c.lessons} Stunden vorbei`),
+    payBadge(c),
+    h('p', null, Number(c.paid_euro) > 0 ? `Ist der Rest von ${fmt.euro(openEuro(c))} jetzt bezahlt?` : 'Wurde die Karte bezahlt?'),
+    h('div', { class: 'row' },
+      h('button', { class: 'primary small', type: 'button', onclick: (e) => act(e.currentTarget, () => payCard(c, 'alles'), 'Ganz bezahlt.') }, 'Ganz bezahlt'),
+      h('button', { class: 'small', type: 'button', onclick: () => payDialog(c) }, 'Teilweise bezahlt'),
+      h('button', { class: 'small', type: 'button', onclick: (e) => act(e.currentTarget, () => payCard(c, 'nichts'), 'Nach der nächsten Stunde wirst du wieder gefragt.') }, Number(c.paid_euro) > 0 ? 'Nichts Neues' : 'Gar nicht bezahlt')));
+}
+
+function payDialog(c) {
+  const amount = h('input', { type: 'number', min: 0, step: '0.01', inputmode: 'decimal', placeholder: `offen: ${fmt.euro(openEuro(c))}` });
+  const send = (label, cls, kind, okText) => ({ label, class: `${cls} block`, onClick: async () => {
+    if (kind === 'teil' && !(Number(amount.value) > 0)) throw new Error('Bitte den bezahlten Betrag eintragen.');
+    await payCard(c, kind, kind === 'teil' ? Number(amount.value) : null); toast(okText); load();
+  } });
+  openDialog({
+    title: `Bezahlung – ${c.rider_name}`,
+    body: h('div', { class: 'stack' },
+      h('p', null, `${c.label}: ${fmt.euro(c.price_euro)}`), payBadge(c),
+      (c.payments || []).length ? h('ul', { class: 'plain small' }, c.payments.map((p) => h('li', null, `${fmt.short(p.at)}: ${fmt.euro(p.amount)}`))) : null,
+      c.paid_at ? null : field('Teilbetrag in €', amount, 'Nur ausfüllen, wenn ein Teil bezahlt wurde.')),
+    actions: [
+      ...(c.paid_at ? [] : [
+        send(`Ganz bezahlt (${fmt.euro(openEuro(c))})`, 'primary', 'alles', 'Ganz bezahlt.'),
+        send('Teilbetrag speichern', '', 'teil', 'Teilzahlung gespeichert.'),
+        send(Number(c.paid_euro) > 0 ? 'Nichts Neues bezahlt' : 'Gar nicht bezahlt', '', 'nichts', 'Nach der nächsten Stunde wirst du wieder gefragt.')]),
+      ...((c.payments || []).length ? [send('Letzte Zahlung zurücknehmen', 'danger', 'zurueck', 'Zahlung zurückgenommen.')] : []),
+      { label: 'Schließen', class: 'ghost block' },
+    ],
+  });
 }
 
 // Bei Kartenstunden heißen die Teilnahme-Knöpfe anders: abhaken oder nicht abziehen (Ersatz)
@@ -167,8 +208,8 @@ const savingText = (p) => {
   const n = normalOf(p);
   return n != null && n > Number(p.price_euro) ? ` (statt ${fmt.euro(n)}, spart ${fmt.euro(n - Number(p.price_euro))})` : '';
 };
-// Passende, bezahlte Karte mit freier Stunde für eine Person und einen Stundentyp
-const usableCardFor = (riderId, typeId) => state.cardInfo.cards.find((c) => c.rider_id === riderId && c.lesson_type_id === typeId && c.paid_at && c.summary.available > 0);
+// Passende Karte mit freier Stunde für eine Person und einen Stundentyp
+const usableCardFor = (riderId, typeId) => state.cardInfo.cards.find((c) => c.rider_id === riderId && c.lesson_type_id === typeId && c.summary.available > 0);
 
 function ownerCreateCardDialog(f) {
   const products = state.cardInfo.products.filter((p) => p.active);
@@ -181,7 +222,7 @@ function ownerCreateCardDialog(f) {
     body: h('div', { class: 'form-grid' }, field('Karte', prod), field('Für', rider),
       h('label', { class: 'check' }, paid, 'Ist schon bezahlt'),
       h('label', { class: 'check' }, bookNow, 'Danach gleich die ausgemachten Termine eintragen'),
-      h('p', { class: 'small' }, 'Ohne Haken bei „bezahlt“ erscheint die Karte unter Aufgaben zum Bestätigen.')),
+      h('p', { class: 'small' }, 'Ohne Haken bei „bezahlt“ fragt dich die App nach jeder Stunde, ob bezahlt wurde.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {
@@ -191,7 +232,7 @@ function ownerCreateCardDialog(f) {
           toast('Karte angelegt.');
           await load();
           const c = state.cardInfo.cards.find((x) => x.id === id);
-          if (c && paid.checked && bookNow.checked) setTimeout(() => ownerCardBookDialog(c), 0);
+          if (c && bookNow.checked) setTimeout(() => ownerCardBookDialog(c), 0);
         },
       },
     ],
@@ -202,7 +243,7 @@ async function ownerCardBookDialog(c) {
   const max = c.summary.available;
   let list;
   try { list = await rpc('owner_card_open_slots', { p_token: token, p_card: c.id }); } catch (e) { toast(e.message); return; }
-  if (!list.length) { toast('In den nächsten 12 Wochen gibt es keinen passenden freien Termin. Lege zuerst einen Termin im Kalender an.'); return; }
+  if (!list.length) { toast('Es gibt keinen passenden freien Termin. Lege zuerst einen Termin im Kalender an.'); return; }
   const boxes = list.map((s) => h('input', { type: 'checkbox', value: s.id }));
   const counter = h('p', { class: 'pill info' });
   const upd = () => {
@@ -278,7 +319,10 @@ function viewTasks() {
   const sections = [];
 
   if (state.pending.length) sections.push(section('Neue Anmeldungen', state.pending.map(pendingCard)));
-  if (unpaidCards().length) sections.push(section('Kartenanfragen bestätigen', unpaidCards().map(unpaidCardCard)));
+  if (payCards().length) sections.push(section('Wurde bezahlt?', payCards().map(payTaskCard)));
+  if (state.info.due.length) sections.push(section('Serie endet: weiterführen?', state.info.due.map(dueCard)));
+  if (newCards().length) sections.push(section('Neue Karten', newCards().map(newCardCard)));
+  if (movableHint()) sections.push(section('Einmal im Jahr', [movableCard()]));
 
   if (t.last_minute_questions.length) sections.push(section('Platz frei geworden', t.last_minute_questions.map((q) => h('article', { class: 'card highlight' },
     h('h3', null, `${q.type_label} · ${relDay(q.starts_at)}, ${fmt.time(q.starts_at)} Uhr`),
@@ -305,6 +349,8 @@ function viewTasks() {
     payLine(r.booking_id),
     h('div', { class: 'row' }, h('button', { class: 'primary small', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_mark_redeemed', { p_token: token, p_booking: r.booking_id, p_kind: r.kind }), 'Als eingelöst abgehakt.') }, 'Eingelöst')),
   ))));
+
+  if (state.info.rounds.length) sections.push(section('Stammkunden haben gerade Vorrang', state.info.rounds.map(roundCard)));
 
   if (waitingCases().length) sections.push(section('Stornierung abgelehnt – wartet auf Antwort', waitingCases().map(caseCard)));
 
@@ -420,7 +466,7 @@ function taskSwitch() {
 
 // ---------------------------------------------------------------- Erledigte Aufgaben (7 Tage)
 const DONE_KIND = {
-  teilnahme: 'Teilnahme', storno: 'Storno-Anfrage', karte: 'Kartenanfrage',
+  teilnahme: 'Teilnahme', storno: 'Storno-Anfrage', karte: 'Karte',
   bonus: 'Nachrücker-Bonus eingelöst', nachruecker: 'Platz frei geworden', anmeldung: 'Neue Anmeldung',
 };
 function doneResult(d) {
@@ -428,7 +474,7 @@ function doneResult(d) {
   const map = {
     teilnahme: { war_da: card ? 'Hat stattgefunden – abgehakt' : 'War da', war_nicht_da: card ? 'Nicht stattgefunden – nicht abgezogen' : 'War nicht da' },
     storno: { bestaetigt: 'Stornierung bestätigt', abgelehnt: 'Stornierung abgelehnt', ersatz: `Ersatz reitet: ${d.info || ''}`, bezahlen: 'Muss bezahlt werden', kommt: 'Kommt doch' },
-    karte: { bestaetigt: 'Bezahlt – bestätigt', abgelehnt: 'Abgelehnt' },
+    karte: { bestaetigt: 'Ganz bezahlt', abgelehnt: 'Abgelehnt' },
     bonus: { eingeloest: 'Eingelöst' },
     nachruecker: { ja: `Aktion angeboten${d.info ? `: ${d.info}` : ''}`, nein: 'Keine Aktion' },
     anmeldung: { freigegeben: 'Freigegeben' },
@@ -462,16 +508,16 @@ function doneCard(d) {
       h('button', { class: 'small ghost', type: 'button', onclick: (e) => reopen(d, e.currentTarget, 'Wieder bei „Zu erledigen“.') }, 'Wieder öffnen'));
   } else if (d.can_reopen) {
     const label = {
-      storno: 'Doch noch einmal entscheiden', karte: d.result === 'bestaetigt' ? 'Bestätigung zurücknehmen' : 'Doch noch einmal entscheiden',
+      storno: 'Doch noch einmal entscheiden', karte: d.result === 'bestaetigt' ? 'Doch nicht ganz bezahlt' : 'Doch noch einmal entscheiden',
       bonus: 'Doch nicht eingelöst', nachruecker: 'Doch noch einmal entscheiden',
     }[d.kind] || 'Wieder öffnen';
     controls = h('div', { class: 'row' },
-      h('button', { class: 'small ghost', type: 'button', onclick: (e) => reopen(d, e.currentTarget, 'Wieder bei „Zu erledigen“.') }, label));
+      h('button', { class: 'small ghost', type: 'button', onclick: (e) => reopen(d, e.currentTarget, d.kind === 'karte' && d.result === 'bestaetigt' ? 'Letzte Zahlung zurückgenommen.' : 'Wieder bei „Zu erledigen“.') }, label));
   } else {
     const why = {
       anmeldung: 'Ändern unter „Kunden“.',
       storno: d.result === 'bestaetigt' ? 'Rückgängig: die Person im Kalender wieder eintragen.' : null,
-      karte: 'Mit der Karte sind schon Termine gebucht – ändern unter „Kunden“ → Korrigieren.',
+      karte: 'Ändern unter „Kunden“ bei der Karte.',
       nachruecker: 'Der Platz ist schon vergeben oder der Buchungsschluss vorbei.',
     }[d.kind];
     controls = why ? h('p', { class: 'small muted' }, why) : null;
@@ -493,7 +539,10 @@ async function setAttendance(bookingId, value, btn) {
   const r = await run(btn, () => rpc('owner_set_attendance', { p_token: token, p_booking: bookingId, p_value: value }));
   if (r === undefined) return;
   toast(value === 'offen' ? 'Zurückgesetzt.' : 'Gespeichert.');
-  load();
+  await load();
+  // Kartenstunde abgehakt und noch nicht alles bezahlt: gleich nachfragen
+  const c = value === 'war_da' ? state.cardByBooking.get(bookingId) : null;
+  if (c && !c.paid_at && c.pay_due && !document.querySelector('dialog[open]')) payDialog(c);
 }
 
 // "Zu zahlen: 16,20 € statt 18,00 €" für Buchungen mit Belohnung
@@ -619,12 +668,11 @@ function viewCalendar() {
   }));
   return [
     h('div', { class: 'section-head' }, h('h1', null, 'Kalender')),
-    h('div', { class: 'row' },
-      h('button', { class: 'primary', type: 'button', onclick: () => slotDialog(null, ocal.selected) }, 'Termin anlegen'),
-      h('button', { type: 'button', onclick: () => seriesDialog() }, 'Wiederkehrend anlegen')),
+    h('button', { class: 'primary block', type: 'button', onclick: () => newLessonDialog(ocal.selected) }, 'Reitstunden anlegen'),
     calendarView({
+      freeDays: state.info.free_days,
       items, view: ocal.view, cursor: ocal.cursor, selected: ocal.selected,
-      legend: [{ color: 'free', label: 'Plätze frei' }, { color: 'full', label: 'ausgebucht' }, { color: 'off', label: 'abgesagt' }],
+      legend: [{ color: 'free', label: 'Plätze frei' }, { color: 'full', label: 'ausgebucht' }, { color: 'off', label: 'abgesagt' }, ...FREE_LEGEND],
       onChange: (next) => {
         const before = ocalRange();
         Object.assign(ocal, next); saveView(OCAL_KEY, ocal.view);
@@ -633,8 +681,9 @@ function viewCalendar() {
       },
       dayDetail: (date, list) => [
         dayList(list, (it) => ownerSlotCard(it.ref)),
-        h('button', { class: 'block', type: 'button', onclick: () => slotDialog(null, date) },
-          `+ Termin am ${date.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' })} anlegen`),
+        h('button', { class: 'block', type: 'button', onclick: () => newLessonDialog(date) },
+          `+ Reitstunden ab ${date.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' })} anlegen`),
+        h('button', { class: 'block ghost', type: 'button', onclick: () => freeDayDialog(null, date) }, 'Tag oder Zeitraum als frei eintragen'),
       ],
     }),
   ];
@@ -775,10 +824,10 @@ function slotDialog(s, onDate) {
   start.addEventListener('change', () => { const t = typeById(type.value); if (t) endIn.value = toLocalInput(new Date(new Date(start.value).getTime() + t.default_duration_min * 60e3)); });
 
   openDialog({
-    title: s ? 'Termin bearbeiten' : 'Termin anlegen',
+    title: s ? 'Termin bearbeiten' : 'Einmalige Reitstunde',
     body: h('div', { class: 'form-grid' },
       field('Art der Stunde', type),
-      h('div', { class: 'two' }, field('Beginn', start), field('Ende', endIn, 'Bei Ferienkursen auch ein späterer Tag')),
+      h('div', { class: 'two' }, field('Beginn', start), field('Ende', endIn)),
       h('div', { class: 'two' }, field('Plätze', cap), field('Preis in € (leer = Standard)', price)),
       field('Hinweis (optional)', note),
       s && s.series_id ? h('p', { class: 'small' }, 'Dieser Termin gehört zu einer Serie. Die Änderung gilt nur für diesen einen Termin.') : null),
@@ -803,6 +852,241 @@ function slotDialog(s, onDate) {
   });
 }
 
+// ---------------------------------------------------------------- Reitstunden anlegen: zuerst die Art wählen
+function newLessonDialog(date, typeId) {
+  const go = (label, fn) => ({ label, class: 'block', onClick: () => { setTimeout(fn, 0); } });
+  openDialog({
+    title: 'Was möchtest du anlegen?',
+    body: h('div', { class: 'stack small' },
+      h('p', null, h('strong', null, 'Einmalig: '), 'ein einzelner Termin.'),
+      h('p', null, h('strong', null, 'Regelmäßig: '), 'z. B. immer dienstags um 15 Uhr, für die nächsten Monate oder bis zu den Ferien.'),
+      h('p', null, h('strong', null, 'Zeitraum: '), 'z. B. ein Reitferienkurs vom 1. bis 5. August, jeden Tag von 9 bis 12 Uhr.')),
+    actions: [
+      go('Einmalige Reitstunde', () => slotDialog(null, date)),
+      go('Regelmäßige Reitstunde', () => seriesDialog(typeId, date)),
+      go('Zeitraum / Reitferienkurs', () => courseDialog(typeId, date)),
+      { label: 'Abbrechen', class: 'ghost block' },
+    ],
+  });
+}
+
+// ---------- Ferien und Ende einer Serie
+const parseDay = (s) => new Date(`${s}T00:00:00`);
+const dm = (s) => fmt.short(`${s}T12:00:00`);
+const isFree = (d) => { const k = isoDay(d); return state.info.free_days.some((f) => f.from <= k && k <= f.to); };
+const holidaysAfter = (iso) => state.info.free_days.filter((f) => f.kind === 'ferien' && f.from > iso);
+const minusDay = (iso) => isoDay(addDays(parseDay(iso), -1));
+function addMonths(d, n) { const x = new Date(d); const day = x.getDate(); x.setMonth(x.getMonth() + n); if (x.getDate() !== day) x.setDate(0); return x; }
+
+// Auswahl "bis wann?": bis zu den Ferien, 2/3/6 Monate, eigenes Datum, ohne Ende
+function endPicker(getStart, { open = false, onChange = () => {} } = {}) {
+  const sel = h('select');
+  const own = h('input', { type: 'date' });
+  const ownField = field('Letzter Tag', own);
+  const fill = () => {
+    const start = getStart(); const keep = sel.value;
+    const hol = holidaysAfter(isoDay(addDays(parseDay(start), 13))).filter((f) => parseDay(f.from) <= addDays(new Date(), 398)).slice(0, 5);
+    const opts = [
+      ...hol.map((f) => [`h${f.id}`, `bis zu den ${f.label} (bis ${dm(minusDay(f.from))})`]),
+      ['m1', '1 Monat'], ['m2', '2 Monate'], ['m3', '3 Monate'], ['m6', '6 Monate'], ['m12', '12 Monate'], ['own', 'eigenes Datum'],
+      ...(open ? [['open', 'ohne Ende (läuft immer weiter)']] : []),
+    ];
+    clear(sel, opts.map(([v, l]) => h('option', { value: v }, l)));
+    sel.value = opts.some(([v]) => v === keep) ? keep : opts[0][0];
+  };
+  const value = () => {
+    if (sel.value === 'open') return null;
+    if (sel.value === 'own') return own.value || '';
+    if (sel.value[0] === 'm') return isoDay(addDays(addMonths(parseDay(getStart()), Number(sel.value.slice(1))), -1));
+    return minusDay(state.info.free_days.find((f) => `h${f.id}` === sel.value).from);
+  };
+  const upd = () => { ownField.classList.toggle('hidden', sel.value !== 'own'); onChange(); };
+  sel.addEventListener('change', upd); own.addEventListener('change', upd);
+  fill(); ownField.classList.toggle('hidden', sel.value !== 'own');
+  return { nodes: [field('Wie lange?', sel), ownField], value, refresh: fill };
+}
+function checkEnd(end, start) {
+  if (end === '') throw new Error('Bitte den letzten Tag eintragen.');
+  if (end && end < start) throw new Error('Der letzte Tag liegt vor dem ersten.');
+  if (end && parseDay(end) > addDays(new Date(), 398)) throw new Error('Bitte höchstens 13 Monate im Voraus planen.');
+}
+
+// Vorrang und Rabatt für Stammkunden (von Kim frei einstellbar)
+function priorityFields(s = {}) {
+  const on = h('input', { type: 'checkbox', checked: s.priority ?? true });
+  const days = h('input', { type: 'number', min: 1, max: 60, inputmode: 'numeric', value: s.priority_days ?? 5 });
+  const pct = h('input', { type: 'number', min: 0, max: 100, step: '0.5', inputmode: 'decimal', value: Number(s.discount_pct ?? 0) });
+  const min = h('input', { type: 'number', min: 1, max: 30, inputmode: 'numeric', value: s.regular_min ?? 6 });
+  const more = h('div', { class: 'form-grid' },
+    h('div', { class: 'two' }, field('Vorrang (Tage)', days), field('Rabatt in %', pct, '0 = kein Rabatt')),
+    field('Stammkunde ab … Terminen in dieser Serie', min));
+  const sync = () => more.classList.toggle('hidden', !on.checked);
+  on.addEventListener('change', sync); sync();
+  return {
+    node: h('fieldset', null, h('legend', null, 'Stammkunden'),
+      h('label', { class: 'check' }, on, 'Beim Verlängern zuerst fragen'),
+      h('p', { class: 'small' }, 'Wer regelmäßig dabei war, sieht die neuen Termine vor allen anderen. Der Rabatt gilt nur für Stammkunden, die in dieser Zeit eine neue Karte buchen.'), more),
+    value: () => ({ p_priority: on.checked, p_priority_days: Number(days.value) || 5, p_discount_pct: Number(pct.value) || 0, p_regular_min: Number(min.value) || 6 }),
+  };
+}
+
+// Wochentage zum Antippen
+function weekdayPicker(selected, onChange) {
+  const set = new Set(selected);
+  const btns = WEEKDAYS.map((d, i) => h('button', {
+    type: 'button', 'aria-label': d, 'aria-pressed': String(set.has(i + 1)),
+    onclick: (e) => { if (set.has(i + 1)) set.delete(i + 1); else set.add(i + 1); e.currentTarget.setAttribute('aria-pressed', String(set.has(i + 1))); onChange(); },
+  }, d.slice(0, 2)));
+  return { node: h('div', { class: 'weekdays', role: 'group', 'aria-label': 'Wochentage' }, btns), value: () => [...set].sort((a, b) => a - b) };
+}
+
+const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+const toTime = (m) => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+// Bestehende Serie verlängern: neue Termine, Stammkunden zuerst
+function extendDialog(s) {
+  const start = isoDay(addDays(parseDay(s.end_date), 1));
+  const info = h('p', { class: 'pay series-preview' });
+  const end = endPicker(() => start, { onChange: () => sync() });
+  const prio = priorityFields(s);
+  const due = state.info.due.find((d) => d.series_id === s.id);
+  function sync() {
+    const e = end.value();
+    const dates = e ? nextDates({ ...s, end_date: e }, 200).filter((d) => isoDay(d) >= start) : [];
+    info.textContent = e ? `${dates.length} neue Termine: ${dates.slice(0, 3).map((d) => fmt.short(d)).join(', ')}${dates.length > 3 ? ` … ${fmt.short(dates[dates.length - 1])}` : ''}` : '';
+  }
+  sync();
+  openDialog({
+    title: 'Serie weiterführen',
+    body: h('div', { class: 'form-grid' },
+      h('p', null, `${s.type_label}: ${seriesText(s)}. Bisher bis ${dm(s.end_date)}`),
+      end.nodes, info, prio.node,
+      due ? h('p', { class: 'small' }, due.regulars.length ? `Stammkunden im Moment: ${due.regulars.map((r) => `${r.name}, ${r.n}×`).join(' · ')}` : 'Im Moment gibt es in dieser Serie noch keine Stammkunden. Dann sind die neuen Termine sofort für alle frei.') : null),
+    actions: [
+      { label: 'Abbrechen', class: 'ghost' },
+      { label: 'Weiterführen', class: 'primary', onClick: async () => {
+        const e = end.value(); checkEnd(e, start);
+        const r = await rpc('owner_extend_series', { p_token: token, p_series: s.id, p_end_date: e, ...prio.value() });
+        toast(r.regulars ? `${r.slots} Termine angelegt. ${r.regulars} Stammkunden werden zuerst gefragt.` : `${r.slots} Termine angelegt, für alle buchbar.`);
+        load();
+      } },
+    ],
+  });
+}
+
+function seriesSettingsDialog(s) {
+  const skip = h('input', { type: 'checkbox', checked: s.skip_free });
+  const prio = priorityFields(s);
+  openDialog({
+    title: 'Regeln der Serie',
+    body: h('div', { class: 'form-grid' }, h('p', null, `${s.type_label}: ${seriesText(s)}`),
+      h('label', { class: 'check' }, skip, 'In Ferien und an freien Tagen keine Termine'), prio.node),
+    actions: [
+      { label: 'Abbrechen', class: 'ghost' },
+      { label: 'Speichern', class: 'primary', onClick: async () => {
+        const r = await rpc('owner_update_series', { p_token: token, p_series: s.id, p_skip_free: skip.checked, ...prio.value() });
+        toast('Gespeichert.'); await load(); warnBooked(r);
+      } },
+    ],
+  });
+}
+// Gebuchte Termine an freien Tagen sagt die App nie von selbst ab
+function warnBooked(r) {
+  if (!r || !r.booked) return;
+  setTimeout(() => openDialog({ title: 'Bitte noch prüfen',
+    body: h('p', null, `An freien Tagen ${r.booked === 1 ? 'gibt es noch 1 Termin' : `gibt es noch ${r.booked} Termine`} mit Buchungen. Diese bleiben stehen. Wenn sie ausfallen sollen, sage sie im Kalender ab.`),
+    actions: [{ label: 'Verstanden', class: 'primary' }] }), 50);
+}
+
+const seriesById = (id) => state.series.find((s) => s.id === id);
+function dueCard(d) {
+  const s = seriesById(d.series_id);
+  if (!s) return null;
+  return h('article', { class: 'card' },
+    h('h3', null, `${s.type_label}: ${seriesText(s)}`),
+    h('p', null, `${s.end_date < isoDay(new Date()) ? 'War zu Ende am' : 'Endet am'} ${dm(s.end_date)} Möchtest du diesen Rhythmus weiterführen?`),
+    d.regulars.length ? h('p', { class: 'small' }, `Stammkunden: ${d.regulars.map((r) => r.name).join(', ')}`) : null,
+    h('div', { class: 'row' },
+      h('button', { class: 'primary small', type: 'button', onclick: () => extendDialog(s) }, 'Weiterführen'),
+      h('button', { class: 'small', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_decline_extend', { p_token: token, p_series: s.id }), 'In Ordnung, die Serie endet wie geplant.') }, 'Nicht weiterführen')));
+}
+function roundCard(r) {
+  const s = seriesById(r.series_id);
+  if (!s) return null;
+  const lastDay = isoDay(addDays(new Date(r.priority_until), -1));
+  return h('article', { class: 'card compact' },
+    h('strong', null, `${s.type_label}: ${seriesText(s)}`),
+    h('p', { class: 'small' }, `Neue Termine ${dm(r.from)} bis ${dm(r.to)} Vorrang bis ${dm(lastDay)}, danach für alle frei.${Number(r.discount_pct) ? ` Rabatt: ${Number(r.discount_pct)} %.` : ''}`),
+    h('ul', { class: 'plain small' }, r.regulars.map((x) => h('li', null, `${x.name}: ${x.booked ? `${x.booked} gebucht` : 'noch nicht gebucht'}`))),
+    h('div', { class: 'row' },
+      h('button', { class: 'small', type: 'button', onclick: () => roundDialog(r, lastDay) }, 'Ändern'),
+      h('button', { class: 'small', type: 'button', onclick: async (e) => {
+        const btn = e.currentTarget;
+        if (await confirmDialog('Für alle freigeben', 'Die Termine sofort für alle Kunden freigeben? Vorrang und Rabatt enden damit.', 'Freigeben')) act(btn, () => rpc('owner_update_round', { p_token: token, p_round: r.id, p_last_day: null, p_discount_pct: Number(r.discount_pct) }), 'Für alle freigegeben.');
+      } }, 'Sofort für alle freigeben')));
+}
+function roundDialog(r, lastDay) {
+  const until = h('input', { type: 'date', value: lastDay });
+  const pct = h('input', { type: 'number', min: 0, max: 100, step: '0.5', value: Number(r.discount_pct) });
+  openDialog({
+    title: 'Vorrang ändern', body: h('div', { class: 'form-grid' }, field('Vorrang bis einschließlich', until), field('Rabatt in %', pct)),
+    actions: [{ label: 'Abbrechen', class: 'ghost' }, { label: 'Speichern', class: 'primary', onClick: async () => {
+      if (!until.value) throw new Error('Bitte ein Datum wählen.');
+      await rpc('owner_update_round', { p_token: token, p_round: r.id, p_last_day: until.value, p_discount_pct: Number(pct.value) || 0 }); toast('Gespeichert.'); load();
+    } }],
+  });
+}
+
+// ---------- Ferien & freie Tage
+const FREE_KINDS = [['ferien', 'Ferien'], ['beweglich', 'Beweglicher Ferientag'], ['feiertag', 'Feiertag'], ['eigen', 'Eigener freier Tag']];
+function freeDayDialog(f, date) {
+  const kind = h('select', null, FREE_KINDS.map(([v, l]) => h('option', { value: v, selected: v === (f?.kind || 'eigen') }, l)));
+  const label = h('input', { maxlength: 40, value: f?.label || '', placeholder: 'z. B. Hoffest, Urlaub' });
+  const from = h('input', { type: 'date', value: f?.from || isoDay(date || new Date()) });
+  const to = h('input', { type: 'date', value: f?.to || isoDay(date || new Date()) });
+  from.addEventListener('change', () => { if (to.value < from.value) to.value = from.value; });
+  openDialog({
+    title: f ? 'Freie Zeit ändern' : 'Freie Zeit eintragen',
+    body: h('div', { class: 'form-grid' }, field('Art', kind), field('Name', label, 'Steht so im Kalender, auch bei den Kunden.'),
+      h('div', { class: 'two' }, field('Erster Tag', from), field('Letzter Tag', to)),
+      h('p', { class: 'small' }, 'Regelmäßige Reitstunden fallen an diesen Tagen aus. Reitferienkurse und einzelne Termine kannst du trotzdem anlegen.')),
+    actions: [
+      f ? { label: 'Löschen', class: 'danger', onClick: async () => { await rpc('owner_delete_free_day', { p_token: token, p_id: f.id }); toast('Gelöscht. Regelmäßige Termine sind dort wieder da.'); load(); } }
+        : { label: 'Abbrechen', class: 'ghost' },
+      { label: 'Speichern', class: 'primary', onClick: async () => {
+        const name = label.value.trim() || FREE_KINDS.find(([v]) => v === kind.value)[1];
+        const r = await rpc('owner_save_free_day', { p_token: token, p_id: f?.id || null, p_kind: kind.value, p_label: name, p_from: from.value || null, p_to: to.value || null });
+        toast('Gespeichert.'); await load(); warnBooked(r);
+      } },
+    ].filter(Boolean),
+  });
+}
+// Einmal im Jahr: bewegliche Ferientage des neuen Schuljahres fehlen noch
+const MOVABLE_KEY = 'schlosshof.movableDone';
+const movableHint = () => (state.info.movable_missing && localStorage.getItem(MOVABLE_KEY) !== state.info.movable_missing ? state.info.movable_missing : null);
+function movableCard() {
+  return h('article', { class: 'card compact' }, h('strong', null, `Ferien im Schuljahr ${state.info.movable_missing}`),
+    h('p', { class: 'small' }, 'Die beweglichen Ferientage und die Faschingsferien legen die Schulen jedes Jahr neu fest. Bitte schau auf dem Ferienplan der Holzgerlinger Schulen nach und trage sie ein.'),
+    h('div', { class: 'row' },
+      h('button', { class: 'primary small', type: 'button', onclick: () => freeDayDialog() }, 'Eintragen'),
+      h('button', { class: 'small', type: 'button', onclick: () => { localStorage.setItem(MOVABLE_KEY, state.info.movable_missing); render(); } }, 'Erledigt')));
+}
+function freeDaysSection() {
+  const today = isoDay(new Date());
+  const row = (f) => h('div', { class: 'spread' },
+    h('div', null, h('span', { class: `pill fk ${f.kind}` }, f.label), h('p', { class: 'small' }, f.from === f.to ? dm(f.from) + f.from.slice(0, 4) : `${dm(f.from)}${f.from.slice(0, 4)} bis ${dm(f.to)}${f.to.slice(0, 4)}`)),
+    h('button', { class: 'small ghost', type: 'button', onclick: () => freeDayDialog(f) }, 'Ändern'));
+  const list = state.info.free_days.filter((f) => f.to >= today);
+  const soon = isoDay(addDays(new Date(), 365));
+  const later = list.filter((f) => f.from > soon);
+  return [
+    h('p', { class: 'small muted' }, `Eingetragen sind die Ferien der Holzgerlinger Schulen, danach die amtlichen Ferien in Baden-Württemberg${state.info.holidays_until ? ` (bis ${state.info.holidays_until.slice(0, 4)})` : ''}. Du kannst alles ändern.`),
+    h('button', { class: 'primary', type: 'button', onclick: () => freeDayDialog() }, 'Freie Zeit eintragen'),
+    h('article', { class: 'card compact' }, list.filter((f) => f.from <= soon).map(row)),
+    later.length ? h('details', null, h('summary', null, `Spätere Jahre (${later.length})`), h('article', { class: 'card compact' }, later.map(row))) : null,
+  ];
+}
+
 // ---------------------------------------------------------------- Wiederkehrende Termine
 const WD_ADJ = ['montags', 'dienstags', 'mittwochs', 'donnerstags', 'freitags', 'samstags', 'sonntags'];
 const ordinal = (n) => (n === -1 ? 'letzten' : `${n}.`);
@@ -816,13 +1100,16 @@ function seriesText(s) {
     return `Jeden ${joinUnd(weeks.map(ordinal))} ${wd} im Monat, ${time}`;
   }
   if (s.pattern === 'monatstag') return `Jeden Monat am ${s.month_day}., ${time}`;
+  if (s.pattern === 'taeglich') return `Kurs ${dm(s.start_date)} bis ${dm(s.end_date)}, ${(s.weekdays || []).map((n) => WEEKDAYS[n - 1].slice(0, 2)).join(' ')}, ${time}`;
   return s.interval_weeks > 1 ? `Alle ${s.interval_weeks} Wochen ${WD_ADJ[s.weekday - 1]}, ${time}` : `Jeden ${wd}, ${time}`;
 }
 
 // Gleiche Regel wie in der Datenbank (app.series_matches), für die Vorschau
 function seriesMatches(s, d) {
   const isodow = ((d.getDay() + 6) % 7) + 1;
+  if (s.skip_free && isFree(d)) return false;
   if (s.pattern === 'monatstag') return d.getDate() === s.month_day;
+  if (s.pattern === 'taeglich') return s.weekdays.includes(isodow);
   if (isodow !== s.weekday) return false;
   if (s.pattern === 'monatlich') {
     const nth = Math.floor((d.getDate() - 1) / 7) + 1;
@@ -847,32 +1134,100 @@ function nextDates(s, n = 4) {
   return out;
 }
 
-function seriesDialog(typeId) {
+// Zeitraum / Reitferienkurs: jeden Tag von–bis zur selben Uhrzeit
+function courseDialog(typeId, onDate) {
   const first = (typeId && typeById(typeId)) || state.lesson_types.find((t) => t.active);
   const type = typeSelect(first?.id);
-  const weekday = h('select', null, WEEKDAYS.map((d, i) => h('option', { value: i + 1, selected: i === 5 }, d)));
+  const today = isoDay(new Date());
+  const startIso = onDate && isoDay(onDate) >= today ? isoDay(onDate) : today;
+  const hol = state.info.free_days.filter((f) => f.kind === 'ferien' && f.to >= today).slice(0, 8);
+  const pick = h('select', null, h('option', { value: '' }, 'selbst eintragen'), hol.map((f) => h('option', { value: f.id }, `${f.label} (${dm(f.from)} bis ${dm(f.to)})`)));
+  const from = h('input', { type: 'date', value: startIso });
+  const to = h('input', { type: 'date', value: isoDay(addDays(parseDay(startIso), 4)) });
+  const t1 = h('input', { type: 'time', step: 900, value: '09:00' });
+  const t2 = h('input', { type: 'time', step: 900, value: '12:00' });
+  const cap = h('input', { type: 'number', min: 1, max: 50, inputmode: 'numeric', value: first?.default_capacity || 1 });
+  const price = h('input', { type: 'number', min: 0, step: '0.5', inputmode: 'decimal', placeholder: `Standard: ${fmt.euro(first?.default_price_euro)}` });
+  const preview = h('p', { class: 'pay series-preview' });
+  const days = weekdayPicker([1, 2, 3, 4, 5], () => sync());
+  const current = () => ({ pattern: 'taeglich', weekdays: days.value(), start_date: from.value, end_date: to.value });
+  function sync() {
+    if (!from.value || !to.value) { preview.textContent = 'Bitte ersten und letzten Tag eintragen.'; return; }
+    const d = nextDates(current(), 130);
+    preview.textContent = d.length ? `${d.length} ${d.length === 1 ? 'Tag' : 'Tage'}: ${fmt.short(d[0])}${d.length > 1 ? ` bis ${fmt.short(d[d.length - 1])}` : ''}, jeweils ${t1.value} bis ${t2.value} Uhr` : 'In diesem Zeitraum liegt keiner der gewählten Wochentage.';
+  }
+  pick.addEventListener('change', () => { const f = hol.find((x) => x.id === pick.value); if (f) { from.value = f.from < today ? today : f.from; to.value = f.to; } sync(); });
+  type.addEventListener('change', () => { const t = typeById(type.value); if (t) { cap.value = t.default_capacity; price.placeholder = `Standard: ${fmt.euro(t.default_price_euro)}`; } });
+  [from, to, t1, t2].forEach((el) => el.addEventListener('change', sync));
+  sync();
+  openDialog({
+    title: 'Zeitraum / Reitferienkurs',
+    body: h('div', { class: 'form-grid' },
+      field('Art der Stunde', type), field('Ferien übernehmen', pick),
+      h('div', { class: 'two' }, field('Erster Tag', from), field('Letzter Tag', to)),
+      h('div', { class: 'stack' }, h('strong', { class: 'small' }, 'An diesen Tagen'), days.node),
+      h('div', { class: 'two' }, field('Von', t1), field('Bis', t2)),
+      h('div', { class: 'two' }, field('Plätze', cap), field('Preis pro Tag in €', price)),
+      preview,
+      h('p', { class: 'small' }, 'Kunden können den ganzen Kurs auf einmal oder einzelne Tage buchen.')),
+    actions: [
+      { label: 'Abbrechen', class: 'ghost' },
+      { label: 'Anlegen', class: 'primary', onClick: async () => {
+        checkEnd(to.value, from.value);
+        if (!from.value) throw new Error('Bitte den ersten Tag eintragen.');
+        if (!t1.value || !t2.value || t2.value <= t1.value) throw new Error('Bitte die Uhrzeit prüfen.');
+        const n = nextDates(current(), 130).length;
+        if (!n) throw new Error('In diesem Zeitraum liegt keiner der gewählten Wochentage.');
+        await rpc('owner_create_series', {
+          p_token: token, p_lesson_type: type.value, p_weekday: 1, p_start_time: t1.value, p_duration_min: toMin(t2.value) - toMin(t1.value),
+          p_capacity: Number(cap.value), p_price_euro: price.value === '' ? null : Number(price.value),
+          p_start_date: from.value, p_end_date: to.value, p_pattern: 'taeglich', p_weekdays: days.value(), p_priority: false, p_skip_free: false,
+        });
+        ocal.cursor = parseDay(from.value); ocal.selected = ocal.cursor;
+        toast(`Kurs mit ${n} ${n === 1 ? 'Tag' : 'Tagen'} angelegt.`); load();
+      } },
+    ],
+  });
+}
+
+function seriesDialog(typeId, onDate) {
+  const first = (typeId && typeById(typeId)) || state.lesson_types.find((t) => t.active);
+  const type = typeSelect(first?.id);
+  const base = onDate && startOfDay(onDate) >= startOfDay(new Date()) ? onDate : new Date();
+  const weekday = weekdayPicker([((onDate || new Date()).getDay() + 6) % 7 + 1], () => sync());
   const every = h('select', null, [1, 2, 3, 4].map((n) => h('option', { value: n }, n === 1 ? 'jede Woche' : `alle ${n} Wochen`)));
   const weekBoxes = [1, 2, 3, 4, 5, -1].map((n) => h('input', { type: 'checkbox', value: n, checked: n === 1 }));
   const weekList = h('fieldset', null, h('legend', null, 'Welche im Monat?'),
     h('div', { class: 'row' }, weekBoxes.map((b) => h('label', { class: 'check' }, b, b.value === '-1' ? 'letzter' : `${b.value}.`))));
   const monthDay = h('select', null, Array.from({ length: 31 }, (_, i) => h('option', { value: i + 1 }, `${i + 1}.`)));
-  const time = h('input', { type: 'time', step: 900, value: '10:00' });
+  const time = h('input', { type: 'time', step: 900, value: '15:00' });
   const dur = h('input', { type: 'number', min: 15, step: 15, value: first?.default_duration_min || 60 });
+  const timeEnd = h('input', { type: 'time', step: 900, value: toTime(15 * 60 + (first?.default_duration_min || 60)) });
+  const skip = h('input', { type: 'checkbox', checked: true });
+  const prio = priorityFields();
+  // Von 15 bis 17 Uhr mit 60 Minuten je Stunde = zwei Gruppen nacheinander
+  const starts = () => {
+    if (!time.value || !timeEnd.value || !(Number(dur.value) > 0)) return [];
+    const out = []; const d = Number(dur.value);
+    for (let m = toMin(time.value); m + d <= toMin(timeEnd.value); m += d) out.push(toTime(m));
+    return out;
+  };
+  const rest = () => (starts().length ? (toMin(timeEnd.value) - toMin(time.value)) % Number(dur.value) : 0);
   const cap = h('input', { type: 'number', min: 1, max: 50, value: first?.default_capacity || 1 });
   const price = h('input', { type: 'number', min: 0, step: '0.5', placeholder: `Standard: ${fmt.euro(first?.default_price_euro)}` });
-  const from = h('input', { type: 'date', value: toLocalInput(new Date()).slice(0, 10) });
-  const until = h('input', { type: 'date' });
+  const from = h('input', { type: 'date', value: isoDay(base) });
+  const end = endPicker(() => from.value || isoDay(new Date()), { open: true, onChange: () => sync() });
   const preview = h('p', { class: 'pay series-preview' });
   let pattern = 'woechentlich';
 
-  const fWeekday = field('Wochentag', weekday); const fEvery = field('Wiederholen', every);
+  const fWeekday = h('div', { class: 'stack' }, h('strong', { class: 'small' }, 'Wochentag (auch mehrere)'), weekday.node); const fEvery = field('Wiederholen', every);
   const fMonthDay = field('Tag im Monat', monthDay);
   const pBtns = [['woechentlich', 'Wöchentlich'], ['monatlich', 'Bestimmte Wochen im Monat'], ['monatstag', 'Fester Tag im Monat']]
     .map(([id, label]) => h('button', { type: 'button', onclick: () => { pattern = id; sync(); } }, label));
   const current = () => ({
-    pattern, weekday: Number(weekday.value), interval_weeks: Number(every.value),
+    pattern, weekday: weekday.value()[0] || 1, skip_free: skip.checked, interval_weeks: Number(every.value),
     month_weeks: weekBoxes.filter((b) => b.checked).map((b) => Number(b.value)), month_day: Number(monthDay.value),
-    start_time: time.value || '00:00', start_date: from.value || toLocalInput(new Date()).slice(0, 10), end_date: until.value || null,
+    start_time: time.value || '00:00', start_date: from.value || isoDay(new Date()), end_date: end.value() || null,
   });
   function sync() {
     pBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(['woechentlich', 'monatlich', 'monatstag'][i] === pattern)));
@@ -882,24 +1237,35 @@ function seriesDialog(typeId) {
     fMonthDay.classList.toggle('hidden', pattern !== 'monatstag');
     const s = current();
     if (pattern === 'monatlich' && !s.month_weeks.length) { preview.textContent = 'Bitte mindestens eine Woche ankreuzen.'; return; }
-    const dates = nextDates(s);
-    preview.textContent = `${seriesText(s)} – nächste Termine: ${dates.length ? dates.map((d) => fmt.short(d)).join(', ') : 'keine'}`;
+    const wds = pattern === 'monatstag' ? [1] : weekday.value();
+    if (!wds.length) { preview.textContent = 'Bitte mindestens einen Wochentag antippen.'; return; }
+    const st = starts();
+    if (!st.length) { preview.textContent = 'Bitte die Uhrzeiten prüfen: Das Ende muss mindestens eine Stundenlänge nach dem Beginn liegen.'; return; }
+    const lim = s.end_date ? 400 : 4;
+    const dates = wds.flatMap((w) => nextDates({ ...s, weekday: w }, lim)).sort((a, b) => a - b);
+    const groups = st.length > 1 ? `${st.length} Gruppen nacheinander: ${st.map((x) => `${x}–${toTime(toMin(x) + Number(dur.value))}`).join(', ')} Uhr. ` : `${st[0]}–${toTime(toMin(st[0]) + Number(dur.value))} Uhr. `;
+    preview.textContent = groups + (rest() ? `Achtung: ${rest()} Minuten bleiben übrig. ` : '')
+      + (dates.length ? `${s.end_date ? `${dates.length} Tage: ` : 'Nächste Tage: '}${dates.slice(0, 4).map((d) => fmt.short(d)).join(', ')}${s.end_date && dates.length > 4 ? ` … ${fmt.short(dates[dates.length - 1])}` : ''}` : 'Keine Termine in dieser Zeit.');
   }
-  [weekday, every, monthDay, time, from, until, ...weekBoxes].forEach((el) => el.addEventListener('change', sync));
-  type.addEventListener('change', () => { const t = typeById(type.value); if (t) { dur.value = t.default_duration_min; cap.value = t.default_capacity; price.placeholder = `Standard: ${fmt.euro(t.default_price_euro)}`; } });
+  from.addEventListener('change', () => end.refresh());
+  time.addEventListener('change', () => { if (time.value && (!timeEnd.value || toMin(timeEnd.value) < toMin(time.value) + Number(dur.value))) timeEnd.value = toTime(Math.min(toMin(time.value) + Number(dur.value), 1439)); });
+  [every, monthDay, time, timeEnd, dur, skip, from, ...weekBoxes].forEach((el) => el.addEventListener('change', sync));
+  type.addEventListener('change', () => { const t = typeById(type.value); if (t) { dur.value = t.default_duration_min; timeEnd.value = toTime(Math.min(toMin(time.value || '15:00') + t.default_duration_min, 1439)); sync(); cap.value = t.default_capacity; price.placeholder = `Standard: ${fmt.euro(t.default_price_euro)}`; } });
   sync();
 
   openDialog({
-    title: 'Wiederkehrenden Termin anlegen',
+    title: 'Regelmäßige Reitstunde',
     body: h('div', { class: 'form-grid' },
       field('Art der Stunde', type),
       h('div', { class: 'segmented wrap', role: 'group', 'aria-label': 'Wie oft?' }, pBtns),
       fWeekday, fEvery, weekList, fMonthDay,
-      h('div', { class: 'two' }, field('Uhrzeit', time), field('Dauer (Min.)', dur)),
-      h('div', { class: 'two' }, field('Plätze', cap), field('Preis in € (leer = Standard)', price)),
-      h('div', { class: 'two' }, field('Ab', from), field('Bis (optional)', until)),
-      preview,
-      h('p', { class: 'small' }, 'Die App legt die Termine automatisch an (immer 12 Wochen im Voraus). Einzelne Termine kannst du im Kalender ändern oder absagen.')),
+      h('div', { class: 'two' }, field('Von', time), field('Bis', timeEnd)),
+      field('Dauer einer Stunde (Min.)', dur, 'Von 15 bis 17 Uhr mit 60 Minuten ergibt zwei Gruppen, mit 120 Minuten eine.'),
+      h('div', { class: 'two' }, field('Plätze je Gruppe', cap), field('Preis in € (leer = Standard)', price)),
+      field('Ab', from), end.nodes,
+      h('label', { class: 'check' }, skip, 'In Ferien und an freien Tagen keine Termine'),
+      preview, prio.node,
+      h('p', { class: 'small' }, 'Bevor die Serie endet, fragt dich die App, ob du sie weiterführen möchtest. Einzelne Termine kannst du im Kalender ändern oder absagen.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {
@@ -907,15 +1273,24 @@ function seriesDialog(typeId) {
         onClick: async () => {
           const s = current();
           if (pattern === 'monatlich' && !s.month_weeks.length) throw new Error('Bitte mindestens eine Woche im Monat ankreuzen.');
-          await rpc('owner_create_series', {
-            p_token: token, p_lesson_type: type.value, p_weekday: s.weekday, p_start_time: time.value,
-            p_duration_min: Number(dur.value), p_capacity: Number(cap.value),
-            p_price_euro: price.value === '' ? null : Number(price.value),
-            p_start_date: from.value || null, p_end_date: until.value || null, p_horizon_weeks: 12,
-            p_pattern: pattern, p_interval_weeks: s.interval_weeks,
-            p_month_weeks: pattern === 'monatlich' ? s.month_weeks : null, p_month_day: pattern === 'monatstag' ? s.month_day : null,
-          });
-          toast('Wiederkehrender Termin angelegt.'); load();
+          const wds = pattern === 'monatstag' ? [1] : weekday.value();
+          if (!wds.length) throw new Error('Bitte mindestens einen Wochentag antippen.');
+          if (!starts().length) throw new Error('Bitte die Uhrzeiten prüfen.');
+          checkEnd(end.value(), s.start_date);
+          for (const w of wds) {
+            for (const st of starts()) {
+              await rpc('owner_create_series', {
+                p_token: token, p_lesson_type: type.value, p_weekday: w, p_start_time: st,
+                p_duration_min: Number(dur.value), p_capacity: Number(cap.value),
+                p_price_euro: price.value === '' ? null : Number(price.value),
+                p_start_date: s.start_date, p_end_date: s.end_date, p_horizon_weeks: 12,
+                p_pattern: pattern, p_interval_weeks: s.interval_weeks,
+                p_month_weeks: pattern === 'monatlich' ? s.month_weeks : null, p_month_day: pattern === 'monatstag' ? s.month_day : null,
+                p_skip_free: skip.checked, ...prio.value(),
+              });
+            }
+          }
+          toast('Regelmäßige Reitstunde angelegt.'); load();
         },
       },
     ],
@@ -1008,10 +1383,14 @@ function familyCard(f) {
         : h('p', { class: 'small' }, 'Noch niemand eingetragen.')),
     state.cardInfo.cards.filter((c) => c.family_id === f.id).map((c) => h('div', { class: 'person' },
       h('div', { class: 'spread' },
-        h('span', null, h('strong', null, `${c.rider_name}: ${c.label}`), c.paid_at ? ' · bestätigt' : ' · ', c.paid_at ? null : h('span', { class: 'pill warn' }, 'wartet auf Bestätigung')),
+        h('span', null, h('strong', null, `${c.rider_name}: ${c.label}`), ` · ${fmt.euro(c.price_euro)}`),
         h('button', { class: 'small ghost', type: 'button', onclick: () => adjustCardDialog(c) }, 'Korrigieren')),
       h('p', { class: 'small' }, cardStatus(c)),
-      c.paid_at && c.summary.available ? h('button', { class: 'small', type: 'button', onclick: () => ownerCardBookDialog(c) }, `Termine eintragen (noch ${c.summary.available} frei)`) : null)),
+      payBadge(c),
+      h('div', { class: 'row' },
+        c.summary.available ? h('button', { class: 'small', type: 'button', onclick: () => ownerCardBookDialog(c) }, `Termine eintragen (noch ${c.summary.available} frei)`) : null,
+        h('button', { class: 'small', type: 'button', onclick: () => payDialog(c) }, 'Bezahlung'),
+        c.paid_at ? null : h('button', { class: 'small danger', type: 'button', onclick: (e) => rejectCard(c, e.currentTarget) }, 'Karte ablehnen')))),
     h('div', { class: 'row' },
       h('button', { class: 'small primary', type: 'button', onclick: () => riderDialog(f) }, 'Person hinzufügen'),
       state.cardInfo.products.some((p) => p.active) && f.riders.some((r) => r.active)
@@ -1118,10 +1497,11 @@ function editFamilyDialog(f) {
 }
 
 // ---------------------------------------------------------------- Einstellungen
-const activeSeries = () => state.series.filter((s) => s.active);
+const activeSeries = () => state.series.filter((s) => s.active && (!s.end_date || s.end_date >= isoDay(addDays(new Date(), s.pattern === 'taeglich' ? 0 : -14))));
 const SETTINGS_CATS = [
   { id: 'stunden', title: 'Stundentypen, Preise & wiederkehrende Termine', sub: () => `${state.lesson_types.filter((t) => t.active).length} Stundentypen · ${activeSeries().length} wiederkehrende Termine` },
-  { id: 'karten', title: 'Reitstundenkarten', sub: () => `${state.cardInfo.products.filter((p) => p.active).length} Karten zum Anfragen (z. B. 6er-Karte)` },
+  { id: 'ferien', title: 'Ferien & freie Tage', sub: () => { const f = state.info.free_days.find((x) => x.kind === 'ferien' && x.to >= isoDay(new Date())); return f ? `Als Nächstes: ${f.label} (${dm(f.from)} bis ${dm(f.to)})` : 'Ferien, Feiertage, eigene freie Tage'; } },
+  { id: 'karten', title: 'Reitstundenkarten', sub: () => `${state.cardInfo.products.filter((p) => p.active).length} Karten im Angebot (z. B. 6er-Karte)` },
   { id: 'ankuendigungen', title: 'Ankündigungen', sub: () => `${state.announcements.length} sichtbar` },
   { id: 'konto', title: 'Benachrichtigungen & Zugang', sub: () => 'Push, Einladung, eigener Code, Abmelden' },
 ];
@@ -1151,12 +1531,15 @@ function typeCard(t) {
       h('button', { class: 'small ghost', type: 'button', onclick: () => typeDialog(t) }, 'Bearbeiten')),
     t.active ? h('div', { class: 'stack', style: { gap: '6px' } },
       h('p', { class: 'small muted' }, 'Wiederkehrende Termine:'),
-      series.length ? series.map((s) => h('div', { class: 'spread' },
+      series.length ? series.map((s) => h('div', { class: 'person' },
         h('div', null, h('strong', { class: 'small' }, seriesText(s)),
           h('p', { class: 'small' }, `${fmt.minutes(s.duration_min)} · ${s.capacity} Plätze${s.price_euro != null ? ` · ${fmt.euro(s.price_euro)}` : ''}${s.end_date ? ` · bis ${fmt.short(s.end_date + 'T12:00:00')}` : ''}`)),
-        h('button', { class: 'small danger', type: 'button', onclick: () => endSeriesDialog(s) }, 'Beenden')))
+        h('div', { class: 'row' },
+          s.end_date && s.pattern !== 'taeglich' ? h('button', { class: 'small', type: 'button', onclick: () => extendDialog(s) }, 'Weiterführen') : null,
+          s.pattern !== 'taeglich' ? h('button', { class: 'small', type: 'button', onclick: () => seriesSettingsDialog(s) }, 'Regeln ändern') : null,
+          h('button', { class: 'small danger', type: 'button', onclick: () => endSeriesDialog(s) }, 'Beenden'))))
         : h('p', { class: 'small' }, 'Keine.'),
-      h('button', { class: 'small', type: 'button', onclick: () => seriesDialog(t.id) }, '+ Wiederkehrenden Termin anlegen')) : null);
+      h('button', { class: 'small', type: 'button', onclick: () => newLessonDialog(null, t.id) }, '+ Reitstunden anlegen')) : null);
 }
 
 function settingsSections() {
@@ -1166,6 +1549,7 @@ function settingsSections() {
       state.lesson_types.map(typeCard),
       h('button', { class: 'primary', type: 'button', onclick: () => typeDialog() }, 'Stundentyp anlegen'),
     ],
+    ferien: freeDaysSection(),
     karten: [
       state.cardInfo.products.length ? state.cardInfo.products.map((p) => h('article', { class: p.active ? 'card compact' : 'card compact cancelled' },
         h('div', { class: 'spread' },
@@ -1173,7 +1557,7 @@ function settingsSections() {
             h('p', { class: 'small' }, `${p.lessons} × ${p.type_label} · ${fmt.euro(p.price_euro)}${savingText(p)}${p.active ? '' : ' · ausgeblendet'}`),
             p.description ? h('p', { class: 'small muted' }, p.description) : null),
           h('button', { class: 'small ghost', type: 'button', onclick: () => cardProductDialog(p) }, 'Bearbeiten'))))
-        : h('p', { class: 'small' }, 'Noch keine Karte. Kunden können Karten anfragen, sobald du eine anlegst.'),
+        : h('p', { class: 'small' }, 'Noch keine Karte. Kunden können Karten nehmen, sobald du eine anlegst.'),
       h('button', { class: 'primary', type: 'button', onclick: () => cardProductDialog() }, 'Karte anlegen'),
     ],
     ankuendigungen: [
@@ -1187,7 +1571,7 @@ function settingsSections() {
       h('button', { class: 'primary', type: 'button', onclick: announcementDialog }, 'Ankündigung veröffentlichen'),
     ],
     konto: [
-      section('Benachrichtigungen', [pushControls({ role: 'owner', token, hint: 'Du bekommst eine Nachricht bei neuen Buchungen, Stornierungen, Antworten im Storno-Chat, Terminwünschen, Kartenanfragen und neuen Anmeldungen.' })]),
+      section('Benachrichtigungen', [pushControls({ role: 'owner', token, hint: 'Du bekommst eine Nachricht bei neuen Buchungen, Stornierungen, Antworten im Storno-Chat, Terminwünschen, neuen Karten und neuen Anmeldungen.' })]),
       section('Zugang', [
         h('div', { class: 'row' },
           h('button', { type: 'button', onclick: () => copy(inviteText(), 'Einladung kopiert – jetzt z. B. in WhatsApp einfügen.') }, 'Einladungstext kopieren'),
@@ -1244,8 +1628,8 @@ function cardProductDialog(p) {
       field('Vergleichspreis in € (freiwillig)', normal, 'So viel würden die Stunden einzeln kosten. Leer lassen = automatisch aus dem Stundenpreis.'),
       preview,
       field('Beschreibung (freiwillig)', desc, 'Sehen die Kunden bei der Karte.'),
-      h('label', { class: 'check' }, active, 'Kunden können diese Karte anfragen'),
-      h('p', { class: 'small' }, 'Die Kunden fragen die Karte in der App an (oder du legst sie unter „Kunden“ direkt an). Sobald sie bezahlt ist, werden die Termine gebucht – von den Kunden selbst oder von dir. Änderungen gelten nur für neue Karten.')),
+      h('label', { class: 'check' }, active, 'Kunden können diese Karte nehmen'),
+      h('p', { class: 'small' }, 'Die Kunden fragen die Karte in der App an (oder du legst sie unter „Kunden“ direkt an). Die Termine können sofort gebucht werden, von den Kunden selbst oder von dir. Nach jeder Stunde fragt dich die App, ob bezahlt wurde. Änderungen gelten nur für neue Karten.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {

@@ -219,3 +219,12 @@ export function cancelThread(messages, meRole, names) {
       m.body ? h('p', { class: 'pre' }, m.body) : null);
   }));
 }
+
+// Zahlungsstand einer Karte: nur Anzeige, nicht anklickbar
+export function payBadge(c) {
+  const price = Number(c.price_euro || 0); const got = Number(c.paid_euro || 0);
+  const [cls, text] = c.paid || c.paid_at ? ['yes', 'Bezahlt']
+    : got > 0 ? ['part', `Teilbezahlt: ${fmt.euro(got)}, noch ${fmt.euro(price - got)} offen`]
+      : ['no', 'Noch nicht bezahlt'];
+  return h('span', { class: `pay-badge ${cls}` }, text);
+}

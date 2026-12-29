@@ -13,7 +13,7 @@ const MESSAGES = {
   KARTE_ABSAGE_ZU_SPAET: 'Absagen ist für diese Stunde nicht mehr möglich – sie zählt als verbraucht.',
   NICHT_MEHR_AENDERBAR: 'Das lässt sich nicht mehr ändern (der Termin ist zu nah oder schon vergeben).',
   KARTE_SCHON_BENUTZT: 'Mit dieser Karte sind schon Termine gebucht – bitte zuerst die Termine absagen.',
-  SERIE_UNGUELTIG: 'Bitte die Angaben zur Wiederholung prüfen.',
+  SERIE_UNGUELTIG: 'Bitte die Angaben prüfen. Das Ende muss nach dem Anfang liegen und darf höchstens 13 Monate voraus sein.',
   KARTE_NICHT_BESTAETIGT: 'Kim hat diese Karte noch nicht bestätigt. Danach kannst du Termine buchen.',
   KARTE_TERMINE_ANZAHL: 'Bitte genau so viele Termine wählen, wie die Karte Stunden hat.',
   KARTE_KEIN_GUTHABEN: 'Auf dieser Karte ist keine Stunde mehr frei.',
@@ -52,6 +52,12 @@ const MESSAGES = {
   VORNAME_UNGUELTIG: 'Bitte für jede Person einen Vornamen eingeben (höchstens 40 Zeichen).',
   KINDER_UNGUELTIG: 'Bitte für jede Person Vorname und Geburtsjahr (vierstellig) eingeben.',
   UNGUELTIG: 'Ungültige Eingabe.',
+  NOCH_NICHT_FREI: 'Dieser Termin ist gerade noch für die Stammkunden reserviert. Bitte versuche es in ein paar Tagen noch einmal.',
+  PREIS_GEAENDERT: 'Der Preis hat sich gerade geändert. Es wurde nichts gebucht – bitte öffne die Buchung noch einmal.',
+  BETRAG_UNGUELTIG: 'Bitte einen Betrag eintragen, der nicht höher ist als der offene Rest.',
+  SCHON_BEZAHLT: 'Diese Karte ist schon ganz bezahlt.',
+  FERIEN_UNGUELTIG: 'Bitte Name, ersten und letzten Tag prüfen (höchstens 4 Monate am Stück).',
+  AKTION_UNGUELTIG: 'Das hat nicht geklappt. Bitte lade die Seite neu.',
 };
 
 export class ApiError extends Error {

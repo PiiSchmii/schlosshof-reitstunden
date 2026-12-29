@@ -49,16 +49,44 @@ function titleOf(view, cursor) {
   return `${MONTHS[c.getMonth()]} ${c.getFullYear()}`;
 }
 
+// ---------- Ferien, Feiertage, freie Tage: [{ kind, label, from: 'JJJJ-MM-TT', to }]
+const FREE_ORDER = { feiertag: 0, eigen: 1, beweglich: 2, ferien: 3 };
+const FREE_SHORT = {
+  Weihnachtsferien: 'Weihnachten', Faschingsferien: 'Fasching', Osterferien: 'Ostern', Pfingstferien: 'Pfingsten', Sommerferien: 'Sommer', Herbstferien: 'Herbst',
+  'Heilige Drei Könige': 'Könige', 'Christi Himmelfahrt': 'Himmelf.', 'Tag der Deutschen Einheit': 'Einheit', 'Tag der Arbeit': '1. Mai', Allerheiligen: 'Allerheil.',
+  '1. Weihnachtstag': 'Feiertag', '2. Weihnachtstag': 'Feiertag', Ostersonntag: 'Ostern', Ostermontag: 'Ostern', Pfingstsonntag: 'Pfingst.', Pfingstmontag: 'Pfingst.',
+  'Beweglicher Ferientag': 'frei', Fronleichnam: 'Fronleich.',
+};
+export const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export const FREE_LEGEND = [{ color: 'fk ferien', label: 'Ferien' }, { color: 'fk feiertag', label: 'Feiertag' }, { color: 'fk eigen', label: 'freier Tag' }];
+function freeFinder(freeDays) {
+  const list = [...(freeDays || [])].sort((a, b) => FREE_ORDER[a.kind] - FREE_ORDER[b.kind]);
+  return (d) => { const k = isoDay(d); return list.filter((f) => f.from <= k && k <= f.to); };
+}
+// Der Name steht einmal je Woche am ersten freien Tag und läuft über die folgenden Tage
+function freeLabel(days, i, free, gap, sameMonth) {
+  const at = (j) => (j < 0 || Math.floor(j / 7) !== Math.floor(i / 7) || !days[j]
+    || (sameMonth && days[j].getMonth() !== days[i].getMonth()) ? undefined : free(days[j])[0]);
+  const f = at(i);
+  if (!f) return null;
+  if (at(i - 1) === f) return h('span', { class: 'fl' });
+  let len = 1;
+  while (at(i + len) === f) len += 1;
+  return h('span', { class: 'fl' }, h('b', { style: { width: `calc(${len * 100}% + ${(len - 1) * gap}px)` } }, FREE_SHORT[f.label] || f.label));
+}
+
 /**
  * opts: {
  *   items, view, cursor (Date), selected (Date),
  *   onChange({view, cursor, selected}) – neue Ansicht/Datum (App lädt ggf. neu und zeichnet),
  *   dayDetail(date, items) – Inhalt unter dem Kalender für den gewählten Tag,
- *   legend: [{color, label}]
+ *   legend: [{color, label}],
+ *   freeDays: Ferien, Feiertage und freie Tage
  * }
  */
 export function calendarView(opts) {
   const { items, view, cursor, selected, onChange, dayDetail, legend } = opts;
+  const free = freeFinder(opts.freeDays);
   const byDay = new Map();
   items.forEach((it) => {
     const k = dayKey(new Date(it.start));
@@ -83,9 +111,9 @@ export function calendarView(opts) {
     }, v.label)));
 
   let body;
-  if (view === 'monat') body = monthGrid(cursor, byDay, selected, today, pick, false);
-  else if (view === 'jahr') body = yearGrid(cursor, byDay, today, (d) => go({ view: 'monat', cursor: d, selected: d }));
-  else body = timeGrid(view === 'tag' ? [startOfDay(cursor)] : Array.from({ length: 7 }, (_, i) => addDays(mondayOf(cursor), i)), byDay, selected, today, pick);
+  if (view === 'monat') body = monthGrid(cursor, byDay, selected, today, pick, free);
+  else if (view === 'jahr') body = yearGrid(cursor, byDay, today, (d) => go({ view: 'monat', cursor: d, selected: d }), free);
+  else body = timeGrid(view === 'tag' ? [startOfDay(cursor)] : Array.from({ length: 7 }, (_, i) => addDays(mondayOf(cursor), i)), byDay, selected, today, pick, free);
 
   const showDetail = view !== 'jahr' && selected;
   return h('div', { class: 'cal' },
@@ -96,6 +124,7 @@ export function calendarView(opts) {
       h('h2', { class: 'cal-detail-head' },
         h('span', { class: 'big' }, String(selected.getDate())),
         h('span', null, `${selected.toLocaleDateString('de-DE', { weekday: 'long' })}, ${MONTHS[selected.getMonth()]}`)),
+      free(selected).length ? h('p', { class: 'row' }, free(selected).map((f) => h('span', { class: `pill fk ${f.kind}` }, f.label))) : null,
       dayDetail(selected, byDay.get(dayKey(selected)) || [])) : null);
 }
 
@@ -105,25 +134,26 @@ function bars(list, max) {
     sorted.length > max ? h('span', { class: 'more' }, `+${sorted.length - max}`) : null];
 }
 
-function monthGrid(cursor, byDay, selected, today, pick) {
+function monthGrid(cursor, byDay, selected, today, pick, free) {
   const c = new Date(cursor);
   const first = new Date(c.getFullYear(), c.getMonth(), 1);
   const start = mondayOf(first);
+  const days = Array.from({ length: 42 }, (_, i) => addDays(start, i));
   return h('div', { class: 'cal-month' },
     WD.map((d, i) => h('div', { class: i === 6 ? 'wd sun' : 'wd' }, d)),
-    Array.from({ length: 42 }, (_, i) => {
-      const d = addDays(start, i);
+    days.map((d, i) => {
       const list = byDay.get(dayKey(d)) || [];
-      const cls = ['day', d.getMonth() !== c.getMonth() ? 'other' : '', sameDay(d, today) ? 'today' : '',
+      const fd = free(d);
+      const cls = ['day', fd.length ? `fk ${fd[0].kind}` : '', d.getMonth() !== c.getMonth() ? 'other' : '', sameDay(d, today) ? 'today' : '',
         selected && sameDay(d, selected) ? 'sel' : '', (d.getDay() === 0) ? 'sun' : ''].filter(Boolean).join(' ');
       return h('button', {
         type: 'button', class: cls, onclick: () => pick(d),
-        'aria-label': `${d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}: ${list.length ? `${list.length} Termin(e)` : 'keine Termine'}`,
-      }, h('span', { class: 'num' }, String(d.getDate())), h('span', { class: 'bars' }, bars(list, 3)));
+        'aria-label': `${d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}: ${list.length ? `${list.length} Termin(e)` : 'keine Termine'}${fd.length ? `, ${fd.map((f) => f.label).join(', ')}` : ''}`,
+      }, h('span', { class: 'num' }, String(d.getDate())), freeLabel(days, i, free, 4, true), h('span', { class: 'bars' }, bars(list, 3)));
     }));
 }
 
-function yearGrid(cursor, byDay, today, openMonth) {
+function yearGrid(cursor, byDay, today, openMonth, free) {
   const y = new Date(cursor).getFullYear();
   return h('div', { class: 'cal-year' }, Array.from({ length: 12 }, (_, m) => {
     const first = new Date(y, m, 1);
@@ -135,13 +165,14 @@ function yearGrid(cursor, byDay, today, openMonth) {
         if (d.getMonth() !== m) return h('i', { class: 'md empty' });
         const list = byDay.get(dayKey(d)) || [];
         const best = list.length ? [...list].sort((a, b) => COLOR_ORDER[a.color] - COLOR_ORDER[b.color])[0].color : '';
-        return h('i', { class: `md ${best}${sameDay(d, today) ? ' today' : ''}` }, String(d.getDate()));
+        const fd = free(d)[0];
+        return h('i', { class: `md ${best || (fd ? `fk ${fd.kind}` : '')}${sameDay(d, today) ? ' today' : ''}` }, String(d.getDate()));
       })));
   }));
 }
 
 // Zeitraster für Tag und Woche (Stunden links, Einträge als farbige Blöcke)
-function timeGrid(days, byDay, selected, today, pick) {
+function timeGrid(days, byDay, selected, today, pick, free) {
   const all = days.flatMap((d) => byDay.get(dayKey(d)) || []);
   let from = 8; let to = 19;
   all.forEach((it) => {
@@ -153,10 +184,10 @@ function timeGrid(days, byDay, selected, today, pick) {
   const height = (to - from) * HOUR;
   const single = days.length === 1;
   return h('div', { class: single ? 'cal-time single' : 'cal-time' },
-    h('div', { class: 'tg-head' }, h('span'), days.map((d) => h('button', {
-      type: 'button', class: ['tg-day', sameDay(d, today) ? 'today' : '', selected && sameDay(d, selected) ? 'sel' : ''].filter(Boolean).join(' '),
+    h('div', { class: 'tg-head' }, h('span'), days.map((d, i) => h('button', {
+      type: 'button', class: ['tg-day', free(d).length ? `fk ${free(d)[0].kind}` : '', sameDay(d, today) ? 'today' : '', selected && sameDay(d, selected) ? 'sel' : ''].filter(Boolean).join(' '),
       onclick: () => pick(d),
-    }, h('span', null, WD[(d.getDay() + 6) % 7]), h('strong', null, String(d.getDate()))))),
+    }, h('span', null, WD[(d.getDay() + 6) % 7]), h('strong', null, String(d.getDate())), freeLabel(days, i, free, 0, false)))),
     h('div', { class: 'tg-body', style: { height: `${height}px` } },
       h('div', { class: 'tg-hours' }, Array.from({ length: to - from }, (_, i) => h('span', { style: { top: `${i * HOUR}px` } }, `${from + i}:00`))),
       days.map((d) => {
