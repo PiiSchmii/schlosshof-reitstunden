@@ -347,3 +347,13 @@ summary { cursor: pointer; padding: 8px 0; font-weight: 600; color: var(--petrol
 .weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
 .weekdays button { min-height: 44px; padding: 0; font-size: 14px; }
 .weekdays button[aria-pressed="true"] { background: var(--petrol); color: #fff; }
+
+/* Kalender wischen */
+.cal-swipe { overflow-x: clip; touch-action: pan-y; }
+.cal-pane { transition: transform .18s ease-out, opacity .18s ease-out; }
+.cal-pane.drag { transition: none; }
+.cal-pane.in-next { animation: cal-next .2s ease-out; }
+.cal-pane.in-prev { animation: cal-prev .2s ease-out; }
+@keyframes cal-next { from { transform: translateX(35%); opacity: 0; } }
+@keyframes cal-prev { from { transform: translateX(-35%); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .cal-pane, .cal-pane.in-next, .cal-pane.in-prev { animation: none; transition: none; } }
