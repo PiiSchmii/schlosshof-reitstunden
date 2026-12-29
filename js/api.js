@@ -37,6 +37,7 @@ const MESSAGES = {
   FRAGE_NICHT_OFFEN: 'Diese Frage ist schon erledigt.',
   KEINE_STORNO_ANFRAGE: 'Diese Storno-Anfrage gibt es nicht mehr.',
   NICHTS_EINZULOESEN: 'Hier gibt es nichts (mehr) einzulösen.',
+  PUSH_NICHT_UNTERSTUETZT: 'Mitteilungen gehen mit diesem Browser leider nicht. Bitte nimm Chrome, Firefox oder Safari.',
   STORNO_ABGELEHNT: 'Kim hat die Stornierung abgelehnt. Bitte antworte Kim unter „Gebucht“.',
   STORNO_ENTSCHIEDEN: 'Darüber ist schon entschieden. Bitte lade die Seite neu.',
   ZU_VIELE_NACHRICHTEN: 'Das sind zu viele Nachrichten. Bitte sprich direkt mit Kim.',

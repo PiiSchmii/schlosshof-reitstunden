@@ -4,6 +4,7 @@ import {
   LOGO, h, clear, icon, fmt, relDay, groupByDay, toast, openDialog, confirmDialog, run, field, empty,
   toLocalInput, fromLocalInput, ALLOWED_DISCOUNTS, priceWithRewards, priceLine, cancelThread,
 } from './ui.js';
+import { pushControls } from './push.js';
 import { calendarView, dayList, rangeOf, savedView, saveView, startOfDay } from './calendar.js';
 
 let root;
@@ -1186,7 +1187,7 @@ function settingsSections() {
       h('button', { class: 'primary', type: 'button', onclick: announcementDialog }, 'Ankündigung veröffentlichen'),
     ],
     konto: [
-      section('Benachrichtigungen', [pushControls()]),
+      section('Benachrichtigungen', [pushControls({ role: 'owner', token, hint: 'Du bekommst eine Nachricht bei neuen Buchungen, Stornierungen, Antworten im Storno-Chat, Terminwünschen, Kartenanfragen und neuen Anmeldungen.' })]),
       section('Zugang', [
         h('div', { class: 'row' },
           h('button', { type: 'button', onclick: () => copy(inviteText(), 'Einladung kopiert – jetzt z. B. in WhatsApp einfügen.') }, 'Einladungstext kopieren'),
@@ -1366,70 +1367,4 @@ function pendingCard(p) {
         }
       } }, 'Ablehnen')),
   );
-}
-
-// ---------------------------------------------------------------- Push-Benachrichtigungen
-function b64urlToBytes(s) {
-  const pad = '='.repeat((4 - (s.length % 4)) % 4);
-  const raw = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'));
-  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
-}
-
-function pushControls() {
-  const status = h('p', { class: 'small' }, 'Wird geprüft …');
-  const onBtn = h('button', { class: 'primary', type: 'button' }, 'Auf diesem Gerät einschalten');
-  const offBtn = h('button', { class: 'ghost', type: 'button' }, 'Auf diesem Gerät ausschalten');
-  const testHint = h('p', { class: 'small' }, 'Du bekommst eine Nachricht bei neuen Buchungen, Stornierungen, Storno-Anfragen, Terminwünschen und neuen Anmeldungen.');
-  onBtn.hidden = true; offBtn.hidden = true;
-  const box = h('div', { class: 'stack' }, status, h('div', { class: 'row' }, onBtn, offBtn), testHint);
-
-  const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
-  const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
-  const supported = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-
-  const registration = () => navigator.serviceWorker.getRegistration();
-
-  const refresh = async () => {
-    onBtn.hidden = true; offBtn.hidden = true;
-    if (location.protocol !== 'https:') { status.textContent = 'Benachrichtigungen gehen nur in der veröffentlichten App.'; return; }
-    if (!supported) {
-      status.textContent = isIos && !standalone
-        ? 'Auf dem iPhone: Diese Seite zuerst über „Teilen → Zum Home-Bildschirm" installieren, dann die App vom Home-Bildschirm öffnen und hier einschalten.'
-        : 'Dieser Browser unterstützt keine Benachrichtigungen.';
-      return;
-    }
-    if (Notification.permission === 'denied') {
-      status.textContent = 'Benachrichtigungen sind für diese Seite blockiert. Bitte in den Einstellungen des Handys/Browsers erlauben.';
-      return;
-    }
-    const reg = await registration();
-    const sub = reg && await reg.pushManager.getSubscription();
-    if (sub) { status.textContent = '✓ Auf diesem Gerät eingeschaltet.'; offBtn.hidden = false; } else { status.textContent = 'Auf diesem Gerät aus.'; onBtn.hidden = false; }
-  };
-
-  onBtn.addEventListener('click', () => run(onBtn, async () => {
-    const perm = await Notification.requestPermission();
-    if (perm !== 'granted') throw new Error('Ohne deine Erlaubnis kann die App keine Benachrichtigungen zeigen.');
-    const cfg = await rpc('owner_push_config', { p_token: token });
-    if (!cfg || !cfg.public_key) throw new Error('Der Benachrichtigungs-Dienst ist noch nicht bereit.');
-    const reg = (await registration()) || await navigator.serviceWorker.register(new URL('../sw.js', import.meta.url).href, { scope: new URL('../', import.meta.url).pathname });
-    await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64urlToBytes(cfg.public_key) });
-    const j = sub.toJSON();
-    await rpc('owner_save_push_subscription', { p_token: token, p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
-    await refresh();
-  }, 'Benachrichtigungen sind eingeschaltet.'));
-
-  offBtn.addEventListener('click', () => run(offBtn, async () => {
-    const reg = await registration();
-    const sub = reg && await reg.pushManager.getSubscription();
-    if (sub) {
-      await rpc('owner_remove_push_subscription', { p_token: token, p_endpoint: sub.endpoint });
-      await sub.unsubscribe();
-    }
-    await refresh();
-  }, 'Benachrichtigungen auf diesem Gerät ausgeschaltet.'));
-
-  refresh().catch(() => { status.textContent = 'Status konnte nicht geprüft werden.'; });
-  return box;
 }

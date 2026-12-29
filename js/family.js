@@ -4,6 +4,7 @@ import {
   LOGO, h, clear, icon, fmt, relDay, groupByDay, toast, openDialog, confirmDialog, run, field, empty,
   toLocalInput, fromLocalInput, priceWithRewards, cancelThread,
 } from './ui.js';
+import { pushControls, canOfferPush } from './push.js';
 import { calendarView, dayList, savedView, saveView, startOfDay } from './calendar.js';
 
 let root;
@@ -187,6 +188,8 @@ function renderPending() {
         h('p', { class: 'muted' }, 'Angemeldet: ' + state.riders.map((r) => `${r.first_name}${r.age != null ? ` (${r.age})` : ''}`).join(', ')),
         h('button', { type: 'button', class: '', onclick: () => load() }, 'Nachsehen, ob freigeschaltet'),
       ),
+      h('div', { class: 'card' }, h('h2', null, 'Mitteilungen aufs Handy'),
+        h('p', { class: 'small' }, 'Schalte sie ein, dann erfährst du, sobald Kim dich freischaltet.'), familyPush()),
     ),
   ));
 }
@@ -246,12 +249,29 @@ function viewAccount() {
           : h('p', null, 'Noch niemand eingetragen.')),
       h('button', { class: 'block', type: 'button', onclick: renameDialog }, 'Name ändern'),
       h('p', { class: 'small' }, 'Kommt eine Person dazu, reitet jemand nicht mehr mit oder stimmt das Alter nicht? Dann sag bitte Kim Bescheid.')),
+    h('article', { class: 'card', id: 'push-card' },
+      h('h2', null, 'Mitteilungen aufs Handy'), familyPush()),
     h('article', { class: 'card' },
       h('h2', null, 'Auf einem zweiten Gerät anmelden'),
       h('p', null, 'Öffne die App auf dem anderen Gerät und melde dich mit deinem Namen und deinem persönlichen Code an. Du siehst dort dieselben Buchungen und Karten.'),
       h('p', { class: 'small' }, 'Code vergessen? Kim kann ihn dir noch einmal schicken.')),
     h('button', { class: 'block', type: 'button', onclick: logout }, 'Auf diesem Gerät abmelden'),
   ];
+}
+
+const familyPush = () => pushControls({ role: 'family', token, hint: 'Du bekommst eine Mitteilung, wenn Kim auf eine Stornierung oder einen Terminwunsch antwortet, eine Stunde absagt oder verschiebt oder deine Karte bestätigt.' });
+
+// Einmaliger Hinweis bei den Terminen, bis eingeschaltet oder weggetippt
+const PUSH_HINT_KEY = 'schlosshof.pushHint';
+function pushHint() {
+  if (localStorage.getItem(PUSH_HINT_KEY) || !canOfferPush()) return null;
+  const done = () => localStorage.setItem(PUSH_HINT_KEY, '1');
+  return h('article', { class: 'card compact' },
+    h('strong', null, 'Mitteilungen aufs Handy?'),
+    h('p', { class: 'small' }, 'Dann erfährst du sofort, wenn Kim dir antwortet oder eine Stunde ausfällt.'),
+    h('div', { class: 'row' },
+      h('button', { class: 'primary small', type: 'button', onclick: () => { done(); tab = 'konto'; render(); document.querySelector('#push-card')?.scrollIntoView({ block: 'center' }); } }, 'Einschalten'),
+      h('button', { class: 'ghost small', type: 'button', onclick: () => { done(); render(); } }, 'Nicht jetzt')));
 }
 
 function renameDialog() {
@@ -364,7 +384,7 @@ function viewSlots() {
   const head = h('div', { class: 'section-head' }, h('h1', null, 'Termine'));
   if (!state.riders.length) return [head, empty('In deinem Konto ist noch niemand zum Reiten eingetragen. Bitte sag Kim Bescheid.')];
   const items = calItems();
-  return [head,
+  return [head, pushHint(),
     items.length ? null : h('p', { class: 'muted' }, 'Gerade sind keine Termine eingestellt. Schau bald wieder vorbei!'),
     calendarView({
       items, view: cal.view, cursor: cal.cursor, selected: cal.selected,
