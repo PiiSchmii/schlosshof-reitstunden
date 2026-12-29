@@ -97,11 +97,12 @@ export function calendarView(opts) {
   const today = new Date();
   const go = (patch) => onChange({ view, cursor, selected, ...patch });
   const pick = (d) => go({ selected: startOfDay(d), cursor: startOfDay(d) });
+  const step = (dir) => { slideIn = dir; const c = shift(view, cursor, dir); go({ cursor: c, selected: view === 'tag' ? c : selected }); };
 
   const head = h('div', { class: 'cal-head' },
-    h('button', { class: 'small', type: 'button', 'aria-label': 'Zurück', onclick: () => { const c = shift(view, cursor, -1); go({ cursor: c, selected: view === 'tag' ? c : selected }); } }, '‹'),
+    h('button', { class: 'small', type: 'button', 'aria-label': 'Zurück', onclick: () => step(-1) }, '‹'),
     h('strong', { class: 'cal-title' }, titleOf(view, cursor)),
-    h('button', { class: 'small', type: 'button', 'aria-label': 'Weiter', onclick: () => { const c = shift(view, cursor, 1); go({ cursor: c, selected: view === 'tag' ? c : selected }); } }, '›'),
+    h('button', { class: 'small', type: 'button', 'aria-label': 'Weiter', onclick: () => step(1) }, '›'),
     h('button', { class: 'small ghost', type: 'button', onclick: () => go({ cursor: startOfDay(today), selected: startOfDay(today) }) }, 'Heute'));
 
   const switcher = h('div', { class: 'segmented cal-views', role: 'group', 'aria-label': 'Ansicht' },
@@ -115,17 +116,65 @@ export function calendarView(opts) {
   else if (view === 'jahr') body = yearGrid(cursor, byDay, today, (d) => go({ view: 'monat', cursor: d, selected: d }), free);
   else body = timeGrid(view === 'tag' ? [startOfDay(cursor)] : Array.from({ length: 7 }, (_, i) => addDays(mondayOf(cursor), i)), byDay, selected, today, pick, free);
 
+  const pane = h('div', { class: `cal-pane${slideIn ? (slideIn > 0 ? ' in-next' : ' in-prev') : ''}` }, body);
+  slideIn = 0;
+  const swipeArea = h('div', { class: 'cal-swipe' }, pane);
+  addSwipe(swipeArea, pane, step);
+
   const showDetail = view !== 'jahr' && selected;
   return h('div', { class: 'cal' },
     head, switcher,
     legend ? h('div', { class: 'cal-legend' }, legend.map((l) => h('span', null, h('i', { class: `dot ${l.color}` }), l.label))) : null,
-    body,
+    swipeArea,
     showDetail ? h('section', { class: 'cal-detail' },
       h('h2', { class: 'cal-detail-head' },
         h('span', { class: 'big' }, String(selected.getDate())),
         h('span', null, `${selected.toLocaleDateString('de-DE', { weekday: 'long' })}, ${MONTHS[selected.getMonth()]}`)),
       free(selected).length ? h('p', { class: 'row' }, free(selected).map((f) => h('span', { class: `pill fk ${f.kind}` }, f.label))) : null,
       dayDetail(selected, byDay.get(dayKey(selected)) || [])) : null);
+}
+
+// Wischen: nach links = weiter, nach rechts = zurück. Hoch und runter scrollt wie gewohnt.
+let slideIn = 0;
+function addSwipe(area, pane, step) {
+  let x0 = 0; let y0 = 0; let t0 = 0; let dx = 0;
+  let mode = null; // null | 'start' | 'quer'
+  let swiped = false;
+  const back = () => { mode = null; pane.classList.remove('drag'); pane.style.transform = ''; pane.style.opacity = ''; };
+  area.addEventListener('touchstart', (e) => {
+    swiped = false;
+    if (e.touches.length !== 1) { back(); return; }
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now(); dx = 0;
+    // Ganz am Bildschirmrand wischt das Handy selbst zurück
+    mode = x0 < 18 || x0 > window.innerWidth - 18 ? null : 'start';
+  }, { passive: true });
+  area.addEventListener('touchmove', (e) => {
+    if (!mode) return;
+    if (e.touches.length !== 1) { back(); return; }
+    dx = e.touches[0].clientX - x0;
+    const dy = e.touches[0].clientY - y0;
+    if (mode === 'start') {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dx) < Math.abs(dy) * 1.3) { mode = null; return; }
+      mode = 'quer'; swiped = true; pane.classList.add('drag');
+    }
+    pane.style.transform = `translateX(${dx}px)`;
+  }, { passive: true });
+  area.addEventListener('touchend', () => {
+    if (mode !== 'quer') { mode = null; return; }
+    const far = Math.abs(dx) > area.clientWidth * 0.22;
+    const quick = Math.abs(dx) > 35 && Date.now() - t0 < 300;
+    const dir = dx < 0 ? 1 : -1;
+    back();
+    if (!far && !quick) return;
+    // Bis die neuen Termine da sind, ist der alte Ausschnitt ausgeblendet
+    pane.style.transform = `translateX(${-dir * 40}%)`; pane.style.opacity = '0';
+    setTimeout(back, 4000);
+    step(dir);
+  });
+  area.addEventListener('touchcancel', back);
+  // Nach dem Wischen keinen Tag antippen
+  area.addEventListener('click', (e) => { if (swiped) { swiped = false; e.preventDefault(); e.stopPropagation(); } }, true);
 }
 
 function bars(list, max) {
