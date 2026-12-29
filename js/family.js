@@ -1,8 +1,8 @@
-// Familien-Ansicht: freie Termine, buchen, stornieren, Stempelkarte, Terminwünsche
+// Familien-Ansicht: freie Termine, buchen, stornieren, Reitstundenkarten, Terminwünsche
 import { rpc, session, setUnauthorizedHandler } from './api.js';
 import {
   LOGO, h, clear, icon, fmt, relDay, groupByDay, toast, openDialog, confirmDialog, run, field, empty,
-  toLocalInput, fromLocalInput, priceWithRewards,
+  toLocalInput, fromLocalInput, priceWithRewards, cancelThread,
 } from './ui.js';
 import { calendarView, dayList, savedView, saveView, startOfDay } from './calendar.js';
 
@@ -38,7 +38,7 @@ async function load() {
   try {
     state = await rpc('family_state', { p_token: token });
     render();
-    if (!state.pending) announceFreed();
+    if (!state.pending) { announceCancel(); announceFreed(); }
   } catch (e) {
     if (!state && token) clear(root, h('div', { class: 'loading' }, h('p', null, e.message)));
     else if (token) toast(e.message);
@@ -200,7 +200,7 @@ function render() {
 
   const tabs = [
     { id: 'termine', label: 'Termine', icon: 'calendar' },
-    { id: 'meine', label: 'Gebucht', icon: 'list' },
+    { id: 'meine', label: 'Gebucht', icon: 'list', count: cases().filter((c) => c.turn === 'kunde' && c.is_future).length },
     { id: 'karte', label: 'Karten', icon: 'shoe' },
     { id: 'wunsch', label: 'Wunsch', icon: 'chat', count: wishWaiting ? 1 : 0 },
     { id: 'konto', label: 'Konto', icon: 'people' },
@@ -262,7 +262,7 @@ function renameDialog() {
     body: h('div', { class: 'form-grid' },
       field('Nachname', famName),
       people.map((p, i) => field(people.length > 1 ? `Vorname (Person ${i + 1})` : 'Vorname', p.input)),
-      h('p', { class: 'small' }, 'Buchungen, Karten und Stempel bleiben erhalten. Dein Code bleibt gleich – beim nächsten Anmelden gilt der neue Name.'),
+      h('p', { class: 'small' }, 'Buchungen und Karten bleiben erhalten. Dein Code bleibt gleich – beim nächsten Anmelden gilt der neue Name.'),
       h('p', { class: 'small' }, 'Kommt eine Person dazu oder reitet jemand nicht mehr mit? Dann sag bitte Kim Bescheid.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
@@ -459,10 +459,9 @@ async function bookFlow(slot, remaining, btn) {
   await load();
   const bonuses = results.flatMap((r) => [
     r.last_minute_reward ? `${riderName(r.id)}: Nachrücker-Bonus – ${fmt.reward(r.last_minute_reward.reward_type, r.last_minute_reward.reward_value)}` : null,
-    r.loyalty_reward ? `${riderName(r.id)}: Deine volle Stempelkarte wird eingelöst – ${fmt.reward(r.loyalty_reward.reward_type, r.loyalty_reward.reward_value)}` : null,
   ].filter(Boolean));
   const pays = results.map((r) => {
-    const p = priceWithRewards(slot.price_euro, [r.last_minute_reward, r.loyalty_reward]);
+    const p = priceWithRewards(slot.price_euro, [r.last_minute_reward]);
     return p.discounted ? `${riderName(r.id)} zahlt für diese Stunde nur ${fmt.euro(p.final)} statt ${fmt.euro(p.base)}.` : null;
   }).filter(Boolean);
   if (bonuses.length) {
@@ -485,7 +484,8 @@ function viewBookings() {
     h('h1', null, 'Meine Stunden'),
     switcher('Stunden anzeigen', [['gebucht', 'Gebucht'], ['vergangen', 'Vergangen']], bookedView, (v) => { bookedView = v; }),
     bookedView === 'gebucht'
-      ? (future.length ? future.map(bookingCard) : empty('Du hast gerade keine Stunden gebucht.'))
+      ? [cases().filter((c) => c.outcome === 'storniert' && c.is_future).map(cancelledCaseCard),
+        future.length ? future.map(bookingCard) : empty('Du hast gerade keine Stunden gebucht.')]
       : [h('p', { class: 'muted small' }, 'Deine Stunden der letzten 2 Monate, die neueste zuerst.'),
         past.length ? past.map(bookingCard) : empty('In den letzten 2 Monaten gab es keine Stunden.')],
   ];
@@ -493,15 +493,15 @@ function viewBookings() {
 
 function bookingCard(b) {
   const rewards = [
-    b.loyalty_reward ? h('div', { class: 'bonus' }, icon('gift'), `Stempelkarte wird eingelöst: ${fmt.reward(b.loyalty_reward.reward_type, b.loyalty_reward.reward_value)}`) : null,
     b.last_minute_reward ? h('div', { class: 'bonus' }, icon('gift'), `Nachrücker-Bonus: ${fmt.reward(b.last_minute_reward.reward_type, b.last_minute_reward.reward_value)}`) : null,
   ];
-  const pay = priceWithRewards(b.price_euro, [b.loyalty_reward, b.last_minute_reward]);
+  const pay = priceWithRewards(b.price_euro, [b.last_minute_reward]);
   if (pay.discounted && b.status !== 'storniert') {
     rewards.push(h('p', { class: 'pay' }, 'Du zahlst nur ', h('strong', null, fmt.euro(pay.final)), ` statt ${fmt.euro(pay.base)} (−${pay.pct} %).`));
   }
   let status = null;
   let actions = null;
+  const cc = caseOf(b.id);
   const card = cardOfBooking(b.id);
   const ci = card ? cardBookingInfo(b.id) : null;
   if (card) {
@@ -520,14 +520,20 @@ function bookingCard(b) {
   } else if (b.is_future) {
     if (b.status === 'storno_angefragt') {
       status = h('span', { class: 'pill warn' }, 'Stornierung angefragt – Kim entscheidet');
-      actions = h('button', { class: 'small', type: 'button', onclick: (e) => withdraw(b, e.currentTarget) }, 'Anfrage zurückziehen');
+      actions = [cc ? caseThread(cc) : null, h('div', { class: 'row' },
+        cc ? h('button', { class: 'small', type: 'button', onclick: () => caseTextDialog(b) }, 'Nachricht schreiben') : null,
+        h('button', { class: 'small', type: 'button', onclick: (e) => withdraw(b, e.currentTarget) }, 'Anfrage zurückziehen'))];
+    } else if (cc && cc.outcome !== 'kommt') {
+      [status, actions] = casePart(b, cc, pay.final);
     } else if (b.can_cancel_free) {
       actions = h('button', { class: 'danger small', type: 'button', onclick: (e) => cancel(b, e.currentTarget) }, 'Stunde stornieren');
     } else {
       actions = h('div', { class: 'stack', style: { gap: '6px' } },
         h('button', { class: 'danger small', type: 'button', onclick: (e) => cancel(b, e.currentTarget) }, 'Stornierung anfragen'),
-        h('p', { class: 'small' }, 'Weniger als 24 Stunden vorher: Kim muss zustimmen, und für diese Stunde gibt es keinen Stempel.'));
+        h('p', { class: 'small' }, 'Weniger als 24 Stunden vorher: Kim muss zustimmen.'));
     }
+  } else if (cc && cc.outcome === 'bezahlen') {
+    [status, actions] = casePart(b, cc, pay.final);
   } else {
     status = {
       war_da: h('span', { class: 'pill free' }, 'War da'),
@@ -552,11 +558,142 @@ function bookingCard(b) {
   );
 }
 
+// ---------------------------------------------------------------- Storno-Chat (kurzfristige Absage mit Kim klären)
+const cases = () => state.cancel_cases || [];
+const caseOf = (bookingId) => cases().find((c) => c.booking_id === bookingId);
+const caseThread = (c) => cancelThread(c.messages, 'kunde', { owner: 'Kim', kunde: 'Du' });
+
+// Klares Ergebnis in einem Satz
+function caseResult(c, price) {
+  return {
+    ersatz: `${c.sub_name || 'Jemand anderes'} übernimmt die Reitstunde${c.orig_name ? ` von ${c.orig_name}` : ''}.`,
+    bezahlen: `Du musst die Reitstunde wegen kurzfristiger Absage bezahlen${price != null ? `: ${fmt.euro(price)}` : ''}.`,
+    storniert: 'Die Reitstunde ist storniert. Du musst nichts bezahlen.',
+    kommt: 'Die Reitstunde bleibt gebucht.',
+  }[c.outcome];
+}
+
+function casePart(b, c, price) {
+  if (c.outcome) {
+    const cls = c.outcome === 'bezahlen' ? 'result pay-due' : 'result';
+    return [null, [h('p', { class: cls }, h('strong', null, caseResult(c, price))),
+      h('details', null, h('summary', null, 'Nachrichten ansehen'), caseThread(c))]];
+  }
+  const mine = c.turn === 'kunde';
+  return [
+    h('span', { class: mine ? 'pill danger' : 'pill warn' }, mine ? 'Stornierung abgelehnt' : 'Kim prüft deine Antwort'),
+    [caseThread(c),
+      mine ? h('p', null, h('strong', null, 'Wie geht es weiter? Bitte antworte Kim:')) : null,
+      h('div', { class: 'stack', style: { gap: '8px' } },
+        h('button', { class: mine ? 'primary block' : 'block', type: 'button', onclick: () => caseSubDialog(b) }, 'Jemand anderes reitet'),
+        mine ? h('button', { class: 'block', type: 'button', onclick: () => caseNoneDialog(b) }, 'Ich habe keine Alternative') : null,
+        h('button', { class: 'block', type: 'button', onclick: () => caseComeDialog(b) }, `${b.rider_name} kommt doch`),
+        h('button', { class: 'ghost block', type: 'button', onclick: () => caseTextDialog(b) }, 'Nachricht schreiben'))],
+  ];
+}
+
+function cancelledCaseCard(c) {
+  return h('article', { class: 'card compact' },
+    h('strong', null, `${c.orig_name || ''} · ${c.type_label}`), h('p', { class: 'small' }, fmt.when(c.starts_at)),
+    h('p', { class: 'result' }, h('strong', null, caseResult(c))),
+    h('details', null, h('summary', null, 'Nachrichten ansehen'), caseThread(c)));
+}
+
+const sendCase = async (b, kind, extra = {}) => {
+  await rpc('family_cancel_reply', { p_token: token, p_booking: b.id, p_kind: kind, p_rider: extra.rider || null, p_name: extra.name || null, p_text: extra.text || null });
+  toast('An Kim geschickt.');
+  load();
+};
+const caseText = (rows = 2, placeholder = '') => h('textarea', { maxlength: 300, rows, placeholder });
+
+function caseSubDialog(b) {
+  const taken = (state.bookings || []).filter((x) => x.slot_id === b.slot_id && x.status !== 'storniert').map((x) => x.rider_id);
+  const others = state.riders.filter((r) => r.id !== b.rider_id && !taken.includes(r.id));
+  const sel = h('select', null, others.map((r) => h('option', { value: r.id }, r.first_name)), h('option', { value: '' }, 'Anderen Namen eintragen'));
+  const name = h('input', { maxlength: 60, autocomplete: 'off', placeholder: 'z. B. Lena' });
+  const nameField = field('Name', name);
+  const sync = () => nameField.classList.toggle('hidden', sel.value !== '');
+  sel.addEventListener('change', sync); sync();
+  const text = caseText(2, 'z. B. Sie ist schon oft geritten.');
+  openDialog({
+    title: 'Jemand anderes reitet',
+    body: h('div', { class: 'form-grid' },
+      h('p', null, `Wer reitet statt ${b.rider_name} am ${fmt.when(b.starts_at)}?`),
+      others.length ? field('Wer?', sel) : null, nameField, field('Nachricht an Kim (freiwillig)', text),
+      h('p', { class: 'small' }, 'Kim schaut, ob das passt, und bestätigt es dir hier.')),
+    actions: [
+      { label: 'Abbrechen', class: 'ghost' },
+      { label: 'An Kim schicken', class: 'primary', onClick: async () => {
+        if (!sel.value && !name.value.trim()) throw new Error('Bitte einen Namen eintragen.');
+        await sendCase(b, 'vorschlag', { rider: sel.value, name: name.value, text: text.value });
+      } },
+    ],
+  });
+}
+
+function caseNoneDialog(b) {
+  const text = caseText();
+  openDialog({
+    title: 'Keine Alternative',
+    body: h('div', { class: 'form-grid' },
+      h('p', null, `Niemand kann statt ${b.rider_name} reiten? Dann entscheidet Kim, ob du die Stunde bezahlen musst. Du siehst das Ergebnis hier.`),
+      field('Nachricht an Kim (freiwillig)', text)),
+    actions: [{ label: 'Abbrechen', class: 'ghost' }, { label: 'An Kim schicken', class: 'primary', onClick: () => sendCase(b, 'keine', { text: text.value }) }],
+  });
+}
+
+function caseComeDialog(b) {
+  openDialog({
+    title: `${b.rider_name} kommt doch`,
+    body: h('p', null, `Die Stunde am ${fmt.when(b.starts_at)} bleibt ganz normal gebucht.`),
+    actions: [{ label: 'Abbrechen', class: 'ghost' }, { label: 'Ja, kommt doch', class: 'primary', onClick: () => sendCase(b, 'kommt') }],
+  });
+}
+
+function caseTextDialog(b) {
+  const text = caseText(3);
+  openDialog({
+    title: 'Nachricht an Kim',
+    body: field('Nachricht', text),
+    actions: [{ label: 'Abbrechen', class: 'ghost' }, { label: 'Schicken', class: 'primary', onClick: async () => {
+      if (!text.value.trim()) throw new Error('Bitte etwas schreiben.');
+      await sendCase(b, 'text', { text: text.value });
+    } }],
+  });
+}
+
+// Neues von Kim: einmal als Fenster zeigen, danach steht es bei der Stunde unter "Gebucht"
+const CASE_KEY = 'schlosshof.cancelSeen';
+function announceCancel() {
+  if (document.querySelector('dialog[open]')) return;
+  const seen = JSON.parse(localStorage.getItem(CASE_KEY) || '[]');
+  const fresh = cases().filter((c) => last(c.messages)?.by === 'owner' && last(c.messages).kind !== 'neu' && !seen.includes(`${c.booking_id}|${c.updated_at}`));
+  if (!fresh.length) return;
+  localStorage.setItem(CASE_KEY, JSON.stringify([...seen, ...fresh.map((c) => `${c.booking_id}|${c.updated_at}`)].slice(-100)));
+  openDialog({
+    title: 'Neues zu deiner Stornierung',
+    body: h('div', { class: 'stack' }, fresh.map((c) => {
+      const b = (state.bookings || []).find((x) => x.id === c.booking_id);
+      const m = last(c.messages);
+      return h('div', { class: 'stack' },
+        h('p', null, h('strong', null, `${c.orig_name || ''} · ${c.type_label}`), h('br'), fmt.when(c.starts_at)),
+        c.outcome
+          ? h('p', { class: c.outcome === 'bezahlen' ? 'result pay-due' : 'result' }, h('strong', null, caseResult(c, b ? priceWithRewards(b.price_euro, [b.last_minute_reward]).final : null)))
+          : h('p', null, m.kind === 'ablehnung' ? 'Kim hat die Stornierung abgelehnt. Bitte antworte, wie es weitergeht.' : 'Kim hat dir geschrieben.'),
+        m.body ? h('div', { class: 'bubble' }, h('p', { class: 'who' }, 'Kim'), h('p', { class: 'pre' }, m.body)) : null);
+    })),
+    actions: [
+      { label: 'Schließen', class: 'ghost' },
+      { label: 'Ansehen', class: 'primary', onClick: () => { tab = 'meine'; bookedView = 'gebucht'; render(); window.scrollTo(0, 0); } },
+    ],
+  });
+}
+
 async function cancel(b, btn) {
   const late = !b.can_cancel_free;
   const ok = await confirmDialog(
     late ? 'Stornierung anfragen' : 'Stunde stornieren',
-    late ? `Die Stunde von ${b.rider_name} beginnt in weniger als 24 Stunden. Kim muss die Stornierung bestätigen. Für diese Stunde gibt es keinen Stempel.`
+    late ? `Die Stunde von ${b.rider_name} beginnt in weniger als 24 Stunden. Kim muss die Stornierung bestätigen.`
          : `Möchtest du die Stunde von ${b.rider_name} am ${fmt.when(b.starts_at)} stornieren?`,
     late ? 'Stornierung anfragen' : 'Stunde stornieren', true);
   if (!ok) return;
@@ -596,7 +733,7 @@ function productCard(p) {
       h('div', { style: { textAlign: 'right' } },
         s ? h('p', { class: 'small muted' }, h('s', null, fmt.euro(s.normal))) : null,
         h('strong', { class: 'price' }, fmt.euro(p.price_euro)))),
-    s ? h('p', null, h('span', { class: 'pill free' }, `Du sparst ${fmt.euro(s.save)}`)) : null,
+    s ? h('p', null, h('span', { class: 'pill free' }, `Du sparst ${fmt.euro(s.save)} (${Math.round((s.save / s.normal) * 100)} %)`)) : null,
     p.description ? h('p', { class: 'small' }, p.description) : null,
     h('button', { class: 'primary block', type: 'button', onclick: () => buyCardFlow(p) }, `${p.label} anfragen`));
 }
@@ -616,18 +753,13 @@ function viewMyCards() {
   ];
 }
 
-// Alles, was Kim gerade anbietet: Reitstundenkarten zum Anfragen, darunter laufende Treueprogramme
+// Nur Karten, die Kim in der Verwaltung angelegt und freigegeben hat
 function viewOfferedCards() {
   const products = state.card_products || [];
-  const loyalty = state.loyalty || [];
   return [
     products.length
       ? [h('p', { class: 'muted' }, 'Mit einer Karte bezahlst du mehrere Stunden im Voraus. Die Termine buchst du selbst oder machst sie mit Kim aus.'), products.map(productCard)]
       : empty('Gerade bietet Kim keine Karten an.'),
-    loyalty.length ? [
-      h('h2', { class: 'day-label' }, 'Treuekarte – gibt es gratis dazu'),
-      h('p', { class: 'muted small' }, 'Du musst nichts anfragen: Einen Stempel gibt es, wenn Kim nach der Stunde bestätigt, dass du da warst. Reiten mehrere Personen über dein Konto, sammelt ihr gemeinsam. Stunden von Reitstundenkarten zählen hier nicht.'),
-      loyalty.map(loyaltyCard)] : null,
   ];
 }
 
@@ -684,7 +816,7 @@ async function buyCardFlow(p) {
       p.description ? h('p', { class: 'small' }, p.description) : null,
       riders.length > 1 ? field('Für wen?', riderSel) : h('p', null, `Für ${riders[0]?.first_name || ''}`),
       h('p', { class: 'small' }, 'Kim bekommt deine Anfrage. Bezahlt wird bei Kim – sobald sie die Karte bestätigt, kannst du die Termine buchen.'),
-      h('p', { class: 'small' }, `Absagen: bis ${fmt.minutes(p.card_cancel_min)} vor Beginn wird nichts abgezogen. Später nur dann nicht, wenn jemand anderes den Platz noch bucht. Kartenstunden zählen nicht für die Stempelkarte.`)),
+      h('p', { class: 'small' }, `Absagen: bis ${fmt.minutes(p.card_cancel_min)} vor Beginn wird nichts abgezogen. Später nur dann nicht, wenn jemand anderes den Platz noch bucht.`)),
     actions: [
       { label: 'Abbrechen', class: 'ghost', value: false },
       {
@@ -732,24 +864,6 @@ async function bookWithCardFlow(c) {
     ],
   });
   if (ok === true || done) { await load(); toast(done === 1 ? 'Termin gebucht.' : `${done} Termine gebucht.`); }
-}
-
-function loyaltyCard(c) {
-  const stamps = Array.from({ length: c.goal }, (_, i) => h('div', {
-    class: i < c.stamps ? 'stamp filled' : 'stamp',
-    'aria-hidden': 'true',
-  }, h('img', { src: LOGO, alt: '' })));
-  return h('article', { class: 'card' },
-    h('div', { class: 'spread' },
-      h('div', null, h('h2', null, c.name),
-        h('p', { class: 'small' }, c.types ? `Gilt für: ${c.types.join(', ')}` : 'Gilt für alle Stunden')),
-      h('span', { class: 'pill info' }, `${c.stamps} von ${c.goal}`),
-    ),
-    h('div', { class: 'stamps', role: 'img', 'aria-label': `${c.stamps} von ${c.goal} Stempeln gesammelt` }, stamps),
-    h('p', null, 'Belohnung bei voller Karte: ', h('strong', null, fmt.reward(c.reward_type, c.reward_value))),
-    c.full ? h('div', { class: 'bonus' }, icon('gift'), 'Karte voll! Wird bei deiner nächsten gebuchten Stunde eingelöst.') : null,
-    c.pending_redemption ? h('div', { class: 'bonus' }, icon('gift'), 'Deine volle Karte wird bei einer gebuchten Stunde eingelöst – Kim hakt es vor Ort ab.') : null,
-  );
 }
 
 // ---------------------------------------------------------------- Terminwunsch

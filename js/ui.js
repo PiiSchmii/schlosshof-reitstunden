@@ -80,7 +80,7 @@ export const fmt = {
   reward: (type, value) => (type === 'discount' ? `${value} % Rabatt` : String(value)),
 };
 
-// Endpreis mit Belohnungen. Rabatte werden zusammengezählt (z. B. 10 % Stempelkarte + 10 % Nachrücker = 20 %),
+// Endpreis mit Belohnungen. Rabatte werden zusammengezählt (z. B. 5 % + 10 % = 15 %),
 // höchstens 100 %. Goodies ändern den Preis nicht. Gerundet auf Cent.
 export function priceWithRewards(base, rewards) {
   const list = (rewards || []).filter(Boolean);
@@ -202,3 +202,20 @@ export const ALLOWED_DISCOUNTS = [
   15, 20, 25, 30, 35, 40, 45, 50,
   60, 70, 80, 90, 100,
 ];
+
+// Storno-Chat: Verlauf zwischen Kim und Kunde. meRole = wer gerade schaut, names = Anzeigenamen je Rolle
+const CANCEL_KIND = {
+  anfrage: () => 'Stornierung angefragt', ablehnung: () => 'Stornierung abgelehnt', neu: () => 'Kim entscheidet noch einmal',
+  text: () => null, vorschlag: (m) => `Jemand anderes reitet: ${m.name || 'Name gelöscht'}`, keine: () => 'Keine Alternative gefunden',
+  ersatz: (m) => `${m.name || 'Jemand anderes'} übernimmt die Stunde`, bezahlen: () => 'Die Stunde muss bezahlt werden',
+  storniert: () => 'Storniert – kostet nichts', kommt: () => 'Kommt doch zur Stunde',
+};
+export function cancelThread(messages, meRole, names) {
+  return h('div', { class: 'thread' }, (messages || []).map((m) => {
+    const label = (CANCEL_KIND[m.kind] || (() => null))(m);
+    return h('div', { class: m.by === meRole ? 'bubble me' : 'bubble' },
+      h('p', { class: 'who' }, `${names[m.by]} · ${fmt.when(m.at)}`),
+      label ? h('p', null, h('strong', null, label)) : null,
+      m.body ? h('p', { class: 'pre' }, m.body) : null);
+  }));
+}

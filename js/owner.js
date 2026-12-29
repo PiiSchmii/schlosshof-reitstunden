@@ -2,7 +2,7 @@
 import { rpc, session, setUnauthorizedHandler } from './api.js';
 import {
   LOGO, h, clear, icon, fmt, relDay, groupByDay, toast, openDialog, confirmDialog, run, field, empty,
-  toLocalInput, fromLocalInput, ALLOWED_DISCOUNTS, priceWithRewards, priceLine,
+  toLocalInput, fromLocalInput, ALLOWED_DISCOUNTS, priceWithRewards, priceLine, cancelThread,
 } from './ui.js';
 import { calendarView, dayList, rangeOf, savedView, saveView, startOfDay } from './calendar.js';
 
@@ -47,15 +47,19 @@ async function load() {
   if (loading) return;
   loading = true;
   try {
-    const [s, pending, prices, cards, done] = await Promise.all([
+    const [s, pending, prices, cards, done, cancelCases] = await Promise.all([
       rpc('owner_state', { p_token: token, p_from: ocalRange().from.toISOString(), p_to: ocalRange().to.toISOString() }),
       rpc('owner_pending_families', { p_token: token }),
       rpc('owner_price_info', { p_token: token }),
       rpc('owner_cards_state', { p_token: token }),
       rpc('owner_done_tasks', { p_token: token }),
+      rpc('owner_cancel_cases', { p_token: token }),
     ]);
     state = s;
     state.done = done || [];
+    state.cases = cancelCases || [];
+    // Muss bezahlt werden oder wird noch im Storno-Chat geklärt: keine Frage nach der Teilnahme
+    state.tasks.attendance = state.tasks.attendance.filter((a) => { const c = caseOf(a.booking_id); return !(c && (c.outcome === 'bezahlen' || !c.outcome)); });
     state.pending = pending || [];
     state.cardInfo = cards || { type_rules: [], products: [], cards: [] };
     state.cardByBooking = new Map();
@@ -99,9 +103,15 @@ function renderLogin(message) {
 // ---------------------------------------------------------------- Rahmen
 function taskCount() {
   const t = state.tasks;
-  return state.pending.length + t.last_minute_questions.length + t.cancel_requests.length + t.attendance.length
+  return state.pending.length + t.last_minute_questions.length + openCases().length + t.attendance.length
     + t.requests.filter((r) => r.last_by === 'familie').length + t.redemptions.length + unpaidCards().length;
 }
+
+// Storno-Chat: Kim ist dran, oder die Stunde ist vorbei und es kam keine Antwort mehr
+const caseOf = (bookingId) => state.cases.find((c) => c.booking_id === bookingId);
+const isOver = (c) => new Date(c.starts_at) <= new Date();
+const openCases = () => state.cases.filter((c) => !c.outcome && c.status !== 'storniert' && (c.turn === 'owner' || isOver(c)));
+const waitingCases = () => state.cases.filter((c) => !c.outcome && c.status !== 'storniert' && c.turn === 'kunde' && !isOver(c));
 
 const unpaidCards = () => state.cardInfo.cards.filter((c) => !c.paid_at);
 const leadText = (min) => (min <= 0 ? 'bis Beginn' : `bis ${fmt.minutes(min)} vorher`);
@@ -264,7 +274,6 @@ function viewTasks() {
   const t = state.tasks;
   const myTurnRequests = t.requests.filter((r) => r.last_by === 'familie');
   const waitingRequests = t.requests.filter((r) => r.last_by === 'owner');
-  const full = fullCards();
   const sections = [];
 
   if (state.pending.length) sections.push(section('Neue Anmeldungen', state.pending.map(pendingCard)));
@@ -278,14 +287,7 @@ function viewTasks() {
       h('button', { class: 'ghost', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_decide_last_minute', { p_token: token, p_question: q.id, p_accept: false }), 'Keine Aktion – der Platz ist einfach wieder frei.') }, 'Keine Aktion')),
   ))));
 
-  if (t.cancel_requests.length) sections.push(section('Storno-Anfragen (unter 24 Stunden)', t.cancel_requests.map((c) => h('article', { class: 'card' },
-    h('h3', null, `${c.rider_name} (${c.family_name})`),
-    h('p', null, `${c.type_label} · ${fmt.when(c.starts_at)}`),
-    h('p', { class: 'small' }, 'Wenn du bestätigst, gibt es für diese Stunde keinen Stempel.'),
-    h('div', { class: 'row' },
-      h('button', { class: 'primary', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_decide_cancel_request', { p_token: token, p_booking: c.booking_id, p_approve: true }), 'Stornierung bestätigt.') }, 'Stornierung bestätigen'),
-      h('button', { type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_decide_cancel_request', { p_token: token, p_booking: c.booking_id, p_approve: false }), 'Abgelehnt – die Stunde bleibt gebucht.') }, 'Ablehnen')),
-  ))));
+  if (openCases().length) sections.push(section('Kurzfristige Stornierungen', openCases().map(caseCard)));
 
   if (myTurnRequests.length) sections.push(section('Terminwünsche', myTurnRequests.map(requestCard)));
 
@@ -297,16 +299,13 @@ function viewTasks() {
   ))));
 
   if (t.redemptions.length) sections.push(section('Belohnungen einlösen', t.redemptions.map((r) => h('article', { class: 'card compact' },
-    h('div', { class: 'bonus' }, icon('gift'), `${r.kind === 'treue' ? 'Stempelkarte' : 'Nachrücker-Bonus'}: ${fmt.reward(r.reward_type, r.reward_value)}`),
+    h('div', { class: 'bonus' }, icon('gift'), `Nachrücker-Bonus: ${fmt.reward(r.reward_type, r.reward_value)}`),
     h('p', null, `${r.rider_name} (${r.family_name}) · ${r.type_label}, ${fmt.when(r.starts_at)}`),
     payLine(r.booking_id),
     h('div', { class: 'row' }, h('button', { class: 'primary small', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_mark_redeemed', { p_token: token, p_booking: r.booking_id, p_kind: r.kind }), 'Als eingelöst abgehakt.') }, 'Eingelöst')),
   ))));
 
-  if (full.length) sections.push(section('Volle Stempelkarten (noch keine Stunde gebucht)', full.map((f) => h('article', { class: 'card compact' },
-    h('p', null, h('strong', null, f.family), ` – ${f.program}: ${fmt.reward(f.reward_type, f.reward_value)}`),
-    h('p', { class: 'small' }, 'Wird bei der nächsten gebuchten Stunde automatisch eingelöst.'),
-  ))));
+  if (waitingCases().length) sections.push(section('Stornierung abgelehnt – wartet auf Antwort', waitingCases().map(caseCard)));
 
   if (waitingRequests.length) sections.push(section('Warten auf Antwort', waitingRequests.map((r) => h('article', { class: 'card compact' },
     h('p', null, `${r.rider_name} (${r.family_name}) · ${r.type_label}`),
@@ -315,6 +314,98 @@ function viewTasks() {
 
   return [h('h1', null, 'Aufgaben'), taskSwitch(),
     taskView === 'erledigt' ? viewDone() : (sections.length ? sections : empty('Alles erledigt. Schön!'))];
+}
+
+// ---------------------------------------------------------------- Storno-Chat
+const ownerThread = (c) => cancelThread(c.messages, 'owner', { owner: 'Du', kunde: c.family_name });
+function casePill(bookingId) {
+  const c = caseOf(bookingId);
+  if (!c) return null;
+  if (!c.outcome) return c.rejected ? h('span', { class: 'pill warn' }, 'Storno wird geklärt') : null;
+  return {
+    ersatz: h('span', { class: 'pill free' }, `${c.sub_name || 'Ersatz'} reitet statt ${c.orig_name}`),
+    bezahlen: h('span', { class: 'pill danger' }, 'Kommt nicht – muss bezahlt werden'),
+  }[c.outcome] || null;
+}
+
+function caseCard(c) {
+  const lastMsg = last(c.messages);
+  const state1 = !c.rejected ? 'möchte kurzfristig stornieren'
+    : c.turn === 'kunde' ? (isOver(c) ? 'Es kam keine Antwort mehr, die Stunde ist vorbei.' : 'Du hast geantwortet.')
+      : c.sub_name ? `schlägt vor: ${c.sub_name} reitet` : lastMsg?.kind === 'keine' ? 'hat keine Alternative gefunden' : 'hat dir geschrieben';
+  return h('article', { class: 'card' },
+    h('h3', null, `${c.orig_name || c.rider_name} (${c.family_name})`),
+    h('p', null, `${c.type_label} · ${fmt.when(c.starts_at)}`),
+    h('p', null, h('strong', null, state1)),
+    lastMsg?.body ? h('div', { class: lastMsg.by === 'owner' ? 'bubble me' : 'bubble' }, h('p', { class: 'pre' }, lastMsg.body)) : null,
+    h('div', { class: 'row' },
+      !c.rejected ? [
+        h('button', { class: 'primary', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_cancel_answer', { p_token: token, p_booking: c.booking_id, p_action: 'stornieren' }), 'Stornierung bestätigt.') }, 'Stornierung bestätigen'),
+        h('button', { type: 'button', onclick: () => caseDialog(c) }, 'Ablehnen …'),
+      ] : [
+        c.sub_name && c.turn === 'owner' ? h('button', { class: 'primary', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_cancel_answer', { p_token: token, p_booking: c.booking_id, p_action: 'ersatz' }), `${c.sub_name} ist als Ersatz bestätigt.`) }, `${c.sub_name} darf reiten`) : null,
+        h('button', { type: 'button', onclick: () => caseDialog(c) }, 'Antworten / entscheiden'),
+      ]));
+}
+
+// Verlauf ansehen, Text antippen oder selbst schreiben, entscheiden. Der Kunde sieht alles in seiner App.
+async function caseDialog(c) {
+  if (c.outcome || c.status === 'storniert') {
+    openDialog({ title: 'Storno-Chat', body: ownerThread(c), actions: [{ label: 'Schließen', class: 'primary' }] });
+    return;
+  }
+  let texts = [];
+  try { texts = await rpc('owner_reply_texts', { p_token: token }) || []; } catch (e) { toast(e.message); return; }
+  const msg = h('textarea', { maxlength: 300, rows: 3, placeholder: 'z. B. Die Pferde sind schon fest eingeteilt.' });
+  const remember = h('input', { type: 'checkbox' });
+  const list = h('div', { class: 'stack', style: { gap: '8px' } });
+  const draw = () => clear(list, texts.length
+    ? texts.map((x) => h('div', { class: 'suggest' },
+      h('button', {
+        type: 'button', class: 'small',
+        onclick: () => {
+          const now = msg.value.trim();
+          if (!now.includes(x.body)) msg.value = (now ? `${now} ${x.body}` : x.body).slice(0, 300);
+        },
+      }, x.body),
+      h('button', {
+        type: 'button', class: 'small ghost', 'aria-label': `Vorschlag löschen: ${x.body}`,
+        onclick: async (e) => {
+          const r = await run(e.currentTarget, () => rpc('owner_delete_reply_text', { p_token: token, p_id: x.id }), 'Vorschlag gelöscht.');
+          if (r !== undefined) { texts = texts.filter((y) => y.id !== x.id); draw(); }
+        },
+      }, '✕')))
+    : h('p', { class: 'small' }, 'Noch keine Vorschläge.'));
+  draw();
+  const send = (label, cls, action, okText) => ({
+    label, class: `${cls} block`,
+    onClick: async () => {
+      if (action === 'text' && !msg.value.trim()) throw new Error('Bitte zuerst eine Nachricht schreiben.');
+      await rpc('owner_cancel_answer', { p_token: token, p_booking: c.booking_id, p_action: action, p_message: msg.value, p_remember: remember.checked });
+      toast(okText); load();
+    },
+  });
+  openDialog({
+    title: c.rejected ? 'Antworten / entscheiden' : 'Stornierung ablehnen',
+    body: h('div', { class: 'stack' },
+      h('p', null, `${c.orig_name || c.rider_name} (${c.family_name}) · ${c.type_label}, ${fmt.when(c.starts_at)}`),
+      ownerThread(c),
+      h('p', { class: 'small' }, 'Vorschlag antippen oder selbst schreiben:'),
+      list,
+      field('Nachricht an den Kunden (freiwillig)', msg),
+      h('label', { class: 'check' }, remember, 'Diesen Text als Vorschlag merken')),
+    actions: c.rejected ? [
+      c.sub_name ? send(`${c.sub_name} darf reiten`, 'primary', 'ersatz', 'Ersatz bestätigt.') : null,
+      c.sub_name ? send(`${c.sub_name} passt nicht`, '', 'ablehnen', 'Abgelehnt – der Kunde kann noch einmal antworten.') : null,
+      send('Nur Nachricht schicken', '', 'text', 'Nachricht geschickt.'),
+      send('Stunde muss bezahlt werden', 'danger', 'bezahlen', 'Der Kunde sieht jetzt, dass er bezahlen muss.'),
+      send('Doch kostenlos stornieren', '', 'stornieren', 'Kostenlos storniert.'),
+      { label: 'Abbrechen', class: 'ghost block' },
+    ].filter(Boolean) : [
+      send('Stornierung ablehnen', 'danger', 'ablehnen', 'Abgelehnt – der Kunde kann jetzt antworten.'),
+      { label: 'Abbrechen', class: 'ghost block' },
+    ],
+  });
 }
 
 function taskSwitch() {
@@ -328,16 +419,16 @@ function taskSwitch() {
 
 // ---------------------------------------------------------------- Erledigte Aufgaben (7 Tage)
 const DONE_KIND = {
-  teilnahme: 'Teilnahme', storno: 'Storno-Anfrage', karte: 'Kartenanfrage', treue: 'Stempelkarte eingelöst',
+  teilnahme: 'Teilnahme', storno: 'Storno-Anfrage', karte: 'Kartenanfrage',
   bonus: 'Nachrücker-Bonus eingelöst', nachruecker: 'Platz frei geworden', anmeldung: 'Neue Anmeldung',
 };
 function doneResult(d) {
   const card = d.info === 'karte';
   const map = {
     teilnahme: { war_da: card ? 'Hat stattgefunden – abgehakt' : 'War da', war_nicht_da: card ? 'Nicht stattgefunden – nicht abgezogen' : 'War nicht da' },
-    storno: { bestaetigt: 'Stornierung bestätigt', abgelehnt: 'Stornierung abgelehnt' },
+    storno: { bestaetigt: 'Stornierung bestätigt', abgelehnt: 'Stornierung abgelehnt', ersatz: `Ersatz reitet: ${d.info || ''}`, bezahlen: 'Muss bezahlt werden', kommt: 'Kommt doch' },
     karte: { bestaetigt: 'Bezahlt – bestätigt', abgelehnt: 'Abgelehnt' },
-    treue: { eingeloest: 'Eingelöst' }, bonus: { eingeloest: 'Eingelöst' },
+    bonus: { eingeloest: 'Eingelöst' },
     nachruecker: { ja: `Aktion angeboten${d.info ? `: ${d.info}` : ''}`, nein: 'Keine Aktion' },
     anmeldung: { freigegeben: 'Freigegeben' },
   };
@@ -371,14 +462,14 @@ function doneCard(d) {
   } else if (d.can_reopen) {
     const label = {
       storno: 'Doch noch einmal entscheiden', karte: d.result === 'bestaetigt' ? 'Bestätigung zurücknehmen' : 'Doch noch einmal entscheiden',
-      treue: 'Doch nicht eingelöst', bonus: 'Doch nicht eingelöst', nachruecker: 'Doch noch einmal entscheiden',
+      bonus: 'Doch nicht eingelöst', nachruecker: 'Doch noch einmal entscheiden',
     }[d.kind] || 'Wieder öffnen';
     controls = h('div', { class: 'row' },
       h('button', { class: 'small ghost', type: 'button', onclick: (e) => reopen(d, e.currentTarget, 'Wieder bei „Zu erledigen“.') }, label));
   } else {
     const why = {
       anmeldung: 'Ändern unter „Kunden“.',
-      storno: d.result === 'bestaetigt' ? 'Rückgängig: die Person im Kalender wieder eintragen.' : 'Der Termin ist vorbei.',
+      storno: d.result === 'bestaetigt' ? 'Rückgängig: die Person im Kalender wieder eintragen.' : null,
       karte: 'Mit der Karte sind schon Termine gebucht – ändern unter „Kunden“ → Korrigieren.',
       nachruecker: 'Der Platz ist schon vergeben oder der Buchungsschluss vorbei.',
     }[d.kind];
@@ -390,28 +481,17 @@ function doneCard(d) {
       h('span', { class: 'small muted' }, `noch ${daysLeft(d)} ${daysLeft(d) === 1 ? 'Tag' : 'Tage'}`)),
     h('p', null, h('strong', null, d.title)),
     h('p', null, h('span', { class: 'pill free' }, doneResult(d))),
+    d.kind === 'storno' && d.info && d.result !== 'ersatz' ? h('p', { class: 'small pre' }, `Deine Nachricht: ${d.info}`) : null,
     controls);
 }
 
 const section = (title, children) => h('section', { class: 'stack' }, h('h2', { class: 'day-label' }, title), children);
 const last = (arr) => (arr && arr.length ? arr[arr.length - 1] : null);
 
-function fullCards() {
-  const out = [];
-  for (const f of state.families) {
-    for (const l of f.loyalty) {
-      const p = state.programs.find((x) => x.id === l.program_id && x.active);
-      if (p && l.stamps >= p.stamp_goal) out.push({ family: f.display_name, program: p.name, reward_type: p.reward_type, reward_value: p.reward_value });
-    }
-  }
-  return out;
-}
-
 async function setAttendance(bookingId, value, btn) {
   const r = await run(btn, () => rpc('owner_set_attendance', { p_token: token, p_booking: bookingId, p_value: value }));
   if (r === undefined) return;
-  toast(value === 'war_da' ? (r.stamp ? 'Gespeichert – Stempel vergeben.' : 'Gespeichert – kein Stempel (Einlöse-Stunde oder kein Programm).')
-    : value === 'war_nicht_da' ? 'Gespeichert – kein Stempel vergeben.' : 'Zurückgesetzt.');
+  toast(value === 'offen' ? 'Zurückgesetzt.' : 'Gespeichert.');
   load();
 }
 
@@ -419,7 +499,7 @@ async function setAttendance(bookingId, value, btn) {
 function payLine(bookingId) {
   const pi = state.priceInfo && state.priceInfo.get(bookingId);
   if (!pi) return null;
-  const rewards = [pi.loyalty, pi.last_minute].filter(Boolean);
+  const rewards = [pi.last_minute].filter(Boolean);
   const p = priceWithRewards(pi.base, rewards);
   const goodies = rewards.filter((r) => r.reward_type === 'goodie').map((r) => r.reward_value);
   return h('p', { class: 'pay' }, 'Zu zahlen: ', h('strong', null, fmt.euro(p.final)),
@@ -608,10 +688,9 @@ function bookingRow(s, b, started) {
   const card = state.cardByBooking.get(b.id);
   const rewards = [
     card ? h('span', { class: 'pill info' }, card.label) : null,
-    b.redeem_program_id ? h('span', { class: 'pill warn' }, b.loyalty_redeemed_at ? 'Stempelkarte eingelöst' : 'Stempelkarte einlösen') : null,
+    casePill(b.id),
     b.last_minute_offer_id ? h('span', { class: 'pill warn' }, b.last_minute_redeemed_at ? 'Nachrücker-Bonus eingelöst' : 'Nachrücker-Bonus einlösen') : null,
     b.status === 'storno_angefragt' ? h('span', { class: 'pill danger' }, 'Storno angefragt') : null,
-    b.stamp ? h('span', { class: 'pill free' }, 'Stempel vergeben') : null,
   ].filter(Boolean);
   let controls;
   if (started) {
@@ -628,8 +707,7 @@ function bookingRow(s, b, started) {
     controls = h('div', { class: 'row' }, h('button', {
       class: 'small danger', type: 'button',
       onclick: async (e) => {
-        const late = new Date(s.starts_at) - new Date() < 24 * 3600e3;
-        if (await confirmDialog('Buchung stornieren', `${b.rider_name} aus diesem Termin austragen?${late ? ' (Kurzfristig: kein Stempel für diese Stunde.)' : ''}`, 'Stornieren', true)) {
+        if (await confirmDialog('Buchung stornieren', `${b.rider_name} aus diesem Termin austragen?`, 'Stornieren', true)) {
           act(e.currentTarget, () => rpc('owner_cancel_booking', { p_token: token, p_booking: b.id }), 'Buchung storniert.');
         }
       },
@@ -641,6 +719,7 @@ function bookingRow(s, b, started) {
       h('span', { class: 'small' }, b.source === 'owner' ? 'von dir eingetragen' : b.source === 'wunsch' ? 'Terminwunsch' : `gebucht ${fmt.when(b.booked_at)}`)),
     rewards.length ? h('div', { class: 'row' }, rewards) : null,
     payLine(b.id),
+    caseOf(b.id) ? h('button', { class: 'small', type: 'button', onclick: () => caseDialog(caseOf(b.id)) }, 'Storno-Chat ansehen') : null,
     controls,
   );
 }
@@ -918,10 +997,6 @@ async function copy(text, okText) {
 }
 
 function familyCard(f) {
-  const stamps = f.loyalty.map((l) => {
-    const p = state.programs.find((x) => x.id === l.program_id);
-    return p ? `${p.name}: ${l.stamps}/${p.stamp_goal}` : null;
-  }).filter(Boolean);
   return h('article', { class: f.active ? 'card' : 'card cancelled' },
     h('div', { class: 'spread' }, h('h2', null, f.display_name), f.active ? null : h('span', { class: 'pill full' }, 'Deaktiviert'),
       state.pending.some((p) => p.id === f.id) ? h('span', { class: 'pill' }, 'Wartet auf Freigabe') : null),
@@ -930,7 +1005,6 @@ function familyCard(f) {
         h('span', null, h('strong', null, r.first_name), r.birth_year ? ` · Jg. ${r.birth_year} (${r.age} J.)` : '', r.active ? '' : ' · inaktiv'),
         h('button', { class: 'small ghost', type: 'button', onclick: () => riderDialog(f, r) }, 'Bearbeiten'))))
         : h('p', { class: 'small' }, 'Noch niemand eingetragen.')),
-    stamps.length ? h('p', { class: 'small' }, `Stempel: ${stamps.join(' · ')}`) : null,
     state.cardInfo.cards.filter((c) => c.family_id === f.id).map((c) => h('div', { class: 'person' },
       h('div', { class: 'spread' },
         h('span', null, h('strong', null, `${c.rider_name}: ${c.label}`), c.paid_at ? ' · bestätigt' : ' · ', c.paid_at ? null : h('span', { class: 'pill warn' }, 'wartet auf Bestätigung')),
@@ -1030,7 +1104,7 @@ function editFamilyDialog(f) {
         h('button', {
           class: 'small danger', type: 'button',
           onclick: async (e) => {
-            if (!(await confirmDialog('Kunde endgültig löschen', `${f.display_name} mit allen Personen, Buchungen und Stempeln endgültig löschen? Das kann nicht rückgängig gemacht werden.`, 'Endgültig löschen', true))) return;
+            if (!(await confirmDialog('Kunde endgültig löschen', `${f.display_name} mit allen Personen, Buchungen und Karten endgültig löschen? Das kann nicht rückgängig gemacht werden.`, 'Endgültig löschen', true))) return;
             const ok = await run(e.currentTarget, () => rpc('owner_delete_family', { p_token: token, p_family: f.id }), 'Kunde gelöscht.');
             if (ok !== undefined) { document.querySelector('dialog[open]')?.close(); load(); }
           },
@@ -1047,7 +1121,6 @@ const activeSeries = () => state.series.filter((s) => s.active);
 const SETTINGS_CATS = [
   { id: 'stunden', title: 'Stundentypen, Preise & wiederkehrende Termine', sub: () => `${state.lesson_types.filter((t) => t.active).length} Stundentypen · ${activeSeries().length} wiederkehrende Termine` },
   { id: 'karten', title: 'Reitstundenkarten', sub: () => `${state.cardInfo.products.filter((p) => p.active).length} Karten zum Anfragen (z. B. 6er-Karte)` },
-  { id: 'treue', title: 'Treueprogramme (Stempelkarten)', sub: () => `${state.programs.filter((p) => p.active).length} aktiv` },
   { id: 'ankuendigungen', title: 'Ankündigungen', sub: () => `${state.announcements.length} sichtbar` },
   { id: 'konto', title: 'Benachrichtigungen & Zugang', sub: () => 'Push, Einladung, eigener Code, Abmelden' },
 ];
@@ -1062,7 +1135,7 @@ function viewSettings() {
   }
   const sections = settingsSections();
   return [
-    h('button', { class: 'ghost small', type: 'button', onclick: () => { settingsCat = null; render(); window.scrollTo(0, 0); } }, '‹ Alle Einstellungen'),
+    h('button', { class: 'back', type: 'button', onclick: () => { settingsCat = null; render(); window.scrollTo(0, 0); } }, h('span', { class: 'arrow', 'aria-hidden': 'true' }, '←'), 'Alle Einstellungen'),
     h('h1', null, cat.title),
     sections[cat.id],
   ];
@@ -1102,16 +1175,6 @@ function settingsSections() {
         : h('p', { class: 'small' }, 'Noch keine Karte. Kunden können Karten anfragen, sobald du eine anlegst.'),
       h('button', { class: 'primary', type: 'button', onclick: () => cardProductDialog() }, 'Karte anlegen'),
     ],
-    treue: [
-      h('p', { class: 'small muted' }, 'Stempelkarten zum Sammeln: Nach jeder Stunde gibt es einen Stempel, bei voller Karte eine Belohnung. Hat nichts mit den Reitstundenkarten zu tun.'),
-      state.programs.length ? state.programs.map((p) => h('article', { class: p.active ? 'card compact' : 'card compact cancelled' },
-        h('div', { class: 'spread' },
-          h('div', null, h('strong', null, p.name),
-            h('p', { class: 'small' }, `${p.stamp_goal} Stempel → ${fmt.reward(p.reward_type, p.reward_value)} · ${p.all_types ? 'alle Stunden' : p.lesson_type_ids.map((id) => typeById(id)?.label).filter(Boolean).join(', ')}${p.active ? '' : ' · inaktiv'}`)),
-          h('button', { class: 'small ghost', type: 'button', onclick: () => programDialog(p) }, 'Bearbeiten'))))
-        : h('p', { class: 'small' }, 'Noch kein Treueprogramm.'),
-      h('button', { class: 'primary', type: 'button', onclick: () => programDialog() }, 'Treueprogramm anlegen'),
-    ],
     ankuendigungen: [
       h('p', { class: 'small muted' }, 'Ankündigungen sehen alle Kunden oben in ihrer App.'),
       state.announcements.length ? state.announcements.map((a) => h('article', { class: 'card compact' },
@@ -1145,7 +1208,8 @@ function cardProductDialog(p) {
   const label = h('input', { maxlength: 60, value: p?.label || '', placeholder: 'z. B. 6er-Karte Gruppenstunde' });
   const type = typeSelect(p?.lesson_type_id);
   const lessons = h('input', { type: 'number', min: 1, max: 30, inputmode: 'numeric', value: p?.lessons ?? 6 });
-  const price = h('input', { type: 'number', min: 0, step: '0.5', inputmode: 'decimal', value: p?.price_euro ?? '' });
+  const price = h('input', { type: 'number', min: 0, step: '0.01', inputmode: 'decimal', value: p?.price_euro ?? '' });
+  const pct = h('input', { type: 'number', min: 0, max: 100, step: '1', inputmode: 'decimal', placeholder: 'z. B. 10' });
   const active = h('input', { type: 'checkbox', checked: p ? p.active : true });
   const normal = h('input', { type: 'number', min: 0, step: '0.5', inputmode: 'decimal', value: p?.normal_price_euro ?? '' });
   const desc = h('textarea', { maxlength: 300, rows: 2, placeholder: 'z. B. Termine machen wir zusammen fest aus.' }, p?.description || '');
@@ -1155,26 +1219,32 @@ function cardProductDialog(p) {
     const t = typeById(type.value);
     return t && t.default_price_euro != null ? Number(lessons.value || 0) * Number(t.default_price_euro) : null;
   };
+  let byPct = false; // zuletzt den Rabatt eingetippt? Dann folgt der Preis dem Rabatt, sonst umgekehrt
   const update = () => {
     const a = autoNormal();
     normal.placeholder = a != null ? `automatisch ${fmt.euro(a)}` : 'z. B. 120';
     const n = normal.value !== '' ? Number(normal.value) : a;
+    if (byPct && n) price.value = String(Math.round(n * (100 - Math.min(100, Math.max(0, Number(pct.value))))) / 100);
+    else if (!byPct) pct.value = n && price.value !== '' && n > Number(price.value) ? String(Math.round((1 - Number(price.value) / n) * 1000) / 10) : '';
     const pr = Number(price.value || 0);
     preview.textContent = n != null && price.value !== '' && n > pr
       ? `Kunden sehen: statt ${fmt.euro(n)} nur ${fmt.euro(pr)} – du sparst ${fmt.euro(n - pr)}.`
       : 'Ohne Ersparnis-Hinweis (Vergleichspreis fehlt oder ist nicht höher als der Kartenpreis).';
   };
+  pct.addEventListener('input', () => { byPct = pct.value !== ''; if (byPct) update(); });
+  price.addEventListener('input', () => { byPct = false; });
   [type, lessons, price, normal].forEach((el) => { el.addEventListener('input', update); el.addEventListener('change', update); });
   update();
   openDialog({
     title: p ? 'Karte bearbeiten' : 'Karte anlegen',
     body: h('div', { class: 'form-grid' }, field('Bezeichnung', label), field('Gilt für', type),
       h('div', { class: 'two' }, field('Anzahl Stunden', lessons), field('Kartenpreis in €', price)),
+      field('Rabatt in % (freiwillig)', pct, 'Prozent eintippen, dann wird der Kartenpreis ausgerechnet. Oder den Preis direkt eintragen.'),
       field('Vergleichspreis in € (freiwillig)', normal, 'So viel würden die Stunden einzeln kosten. Leer lassen = automatisch aus dem Stundenpreis.'),
       preview,
       field('Beschreibung (freiwillig)', desc, 'Sehen die Kunden bei der Karte.'),
       h('label', { class: 'check' }, active, 'Kunden können diese Karte anfragen'),
-      h('p', { class: 'small' }, 'Die Kunden fragen die Karte in der App an (oder du legst sie unter „Kunden“ direkt an). Sobald sie bezahlt ist, werden die Termine gebucht – von den Kunden selbst oder von dir. Die Reitstundenkarte ist unabhängig vom Treueprogramm. Änderungen gelten nur für neue Karten.')),
+      h('p', { class: 'small' }, 'Die Kunden fragen die Karte in der App an (oder du legst sie unter „Kunden“ direkt an). Sobald sie bezahlt ist, werden die Termine gebucht – von den Kunden selbst oder von dir. Änderungen gelten nur für neue Karten.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {
@@ -1224,49 +1294,6 @@ function typeDialog(t) {
           toast('Gespeichert.');
           await load();
           if (recurring.checked && active.checked) setTimeout(() => seriesDialog(id || t.id), 50);
-        },
-      },
-    ],
-  });
-}
-
-function programDialog(p) {
-  const name = h('input', { maxlength: 60, value: p?.name || '' });
-  const all = h('input', { type: 'checkbox', checked: p ? p.all_types : false });
-  const boxes = state.lesson_types.map((t) => h('input', { type: 'checkbox', value: t.id, checked: p ? p.lesson_type_ids.includes(t.id) : false }));
-  const typeList = h('fieldset', null, h('legend', null, 'Welche Stunden zählen?'),
-    state.lesson_types.map((t, i) => h('label', { class: 'check' }, boxes[i], t.label)));
-  const syncAll = () => typeList.classList.toggle('hidden', all.checked);
-  all.addEventListener('change', syncAll); syncAll();
-  const goal = h('select', null, Array.from({ length: 20 }, (_, i) => h('option', { value: i + 1, selected: (p?.stamp_goal ?? 10) === i + 1 }, String(i + 1))));
-  let rtype = p?.reward_type || 'discount';
-  const pct = h('input', { type: 'number', min: 1, max: 100, value: p && p.reward_type === 'discount' ? p.reward_value : 5 });
-  const goodie = h('input', { maxlength: 80, value: p && p.reward_type === 'goodie' ? p.reward_value : '', placeholder: 'z. B. Cap, T-Shirt' });
-  const pctF = field('Rabatt in %', pct); const goodF = field('Goodie', goodie);
-  const bD = h('button', { type: 'button' }, 'Rabatt in %'); const bG = h('button', { type: 'button' }, 'Goodie');
-  const setR = (t) => { rtype = t; bD.setAttribute('aria-pressed', String(t === 'discount')); bG.setAttribute('aria-pressed', String(t === 'goodie')); pctF.classList.toggle('hidden', t !== 'discount'); goodF.classList.toggle('hidden', t !== 'goodie'); };
-  bD.addEventListener('click', () => setR('discount')); bG.addEventListener('click', () => setR('goodie')); setR(rtype);
-  const active = h('input', { type: 'checkbox', checked: p ? p.active : true });
-  openDialog({
-    title: p ? 'Treueprogramm bearbeiten' : 'Treueprogramm anlegen',
-    body: h('div', { class: 'form-grid' }, field('Name', name),
-      h('label', { class: 'check' }, all, 'Alle Stunden zählen'), typeList,
-      field('Stempel bis zur Belohnung', goal),
-      h('div', { class: 'segmented', role: 'group', 'aria-label': 'Art der Belohnung' }, bD, bG), pctF, goodF,
-      h('label', { class: 'check' }, active, 'Aktiv'),
-      h('p', { class: 'small' }, 'Jeder Stundentyp kann nur in einem aktiven Programm sein.')),
-    actions: [
-      { label: 'Abbrechen', class: 'ghost' },
-      {
-        label: 'Speichern', class: 'primary',
-        onClick: async () => {
-          const ids = boxes.filter((b) => b.checked).map((b) => b.value);
-          if (!name.value.trim()) throw new Error('Bitte einen Namen eingeben.');
-          if (!all.checked && !ids.length) throw new Error('Bitte mindestens einen Stundentyp wählen.');
-          const value = rtype === 'discount' ? String(pct.value) : goodie.value.trim();
-          if (!value) throw new Error('Bitte die Belohnung angeben.');
-          await rpc('owner_save_program', { p_token: token, p_id: p ? p.id : null, p_name: name.value, p_all_types: all.checked, p_lesson_type_ids: all.checked ? [] : ids, p_stamp_goal: Number(goal.value), p_reward_type: rtype, p_reward_value: value, p_active: active.checked });
-          toast('Gespeichert.'); load();
         },
       },
     ],
