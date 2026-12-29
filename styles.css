@@ -196,15 +196,6 @@ legend { font-weight: 700; padding: 0 6px; }
 .notice p { opacity: .95; white-space: pre-line; grid-column: 1; }
 .notice .close { grid-row: 1 / span 2; grid-column: 2; align-self: start; color: #fff; border-color: rgba(255,255,255,.5); background: transparent; min-height: 40px; min-width: 40px; padding: 0 10px; }
 
-/* ---------- Stamp card ---------- */
-.stamps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; }
-.stamp {
-  aspect-ratio: 1; border-radius: 50%; display: grid; place-items: center;
-  border: 2px dashed #CFC8BA; background: var(--paper);
-}
-.stamp img { width: 72%; opacity: .14; filter: grayscale(1); }
-.stamp.filled { border: 2px solid var(--petrol); background: var(--petrol-soft); }
-.stamp.filled img { opacity: 1; filter: none; }
 .progress { height: 8px; background: #ECE8E0; border-radius: 4px; overflow: hidden; }
 .progress > span { display: block; height: 100%; background: var(--sage); }
 
@@ -328,3 +319,15 @@ button.block { white-space: normal; }
 .cal-item-time { font-weight: 700; padding-top: 14px; font-size: 14px; }
 .cal-item-bar { width: 5px; border-radius: 3px; align-self: stretch; min-height: 40px; }
 .cal-item-body { min-width: 0; }
+
+/* ---------- Zurück-Taste, Storno-Chat ---------- */
+button.back { justify-self: start; display: inline-flex; align-items: center; gap: 12px; min-height: 56px; padding: 8px 20px 8px 14px; font-size: 18px; font-weight: 800; border-width: 2px; background: var(--petrol-soft); }
+button.back .arrow { font-size: 40px; line-height: .8; font-weight: 900; -webkit-text-stroke: 1.5px currentColor; }
+.suggest { display: grid; grid-template-columns: 1fr auto; gap: 4px; }
+.suggest button:first-child { text-align: left; font-weight: 600; background: var(--petrol-soft); border-color: transparent; }
+.pre { white-space: pre-line; overflow-wrap: anywhere; }
+.bubble { justify-self: start; max-width: 92%; }
+.bubble.me { justify-self: end; }
+.result { background: #E4EFDC; color: #2F4F24; border-radius: var(--radius-sm); padding: 12px; }
+.result.pay-due { background: var(--danger-soft); color: var(--danger); }
+summary { cursor: pointer; padding: 8px 0; font-weight: 600; color: var(--petrol); }
