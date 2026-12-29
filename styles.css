@@ -260,7 +260,8 @@ button.block { white-space: normal; }
   border: 2px solid #CFC8BA; background: var(--paper); font-weight: 700; color: #8A8377;
 }
 .lesson-box.booked { border-color: var(--sage); color: var(--petrol); }
-.lesson-box.done { border-color: var(--petrol); background: var(--petrol); color: #fff; }
+.lesson-box.done { border-color: var(--petrol); background: var(--petrol-soft); }
+.lesson-box img { width: 74%; max-height: 82%; object-fit: contain; transform: rotate(-8deg); }
 /* 5 Reiter unten: dürfen schmaler werden */
 .tabbar button { min-width: 0; padding-left: 2px; padding-right: 2px; font-size: 12px; overflow: hidden; }
 /* ---------- Kalender (Tag / Woche / Monat / Jahr) ---------- */
