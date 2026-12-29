@@ -1,9 +1,9 @@
 // Service Worker: speichert nur die App-Dateien (Offline-Hülle). Daten aus der Datenbank werden NIE gespeichert.
-const VERSION = 'v6';
+const VERSION = 'v7';
 const SHELL = [
   './', 'index.html', 'styles.css', 'config.js', 'manifest.webmanifest',
   'verwaltung/', 'verwaltung/manifest.webmanifest',
-  'js/main.js', 'js/api.js', 'js/ui.js', 'js/family.js', 'js/owner.js', 'js/calendar.js',
+  'js/main.js', 'js/api.js', 'js/ui.js', 'js/family.js', 'js/owner.js', 'js/calendar.js', 'js/push.js',
   'assets/logo.png', 'assets/koppel.jpg', 'assets/icon-192.png', 'assets/icon-512.png',
   'assets/verwaltung-icon-192.png', 'assets/verwaltung-icon-512.png',
 ];
@@ -30,24 +30,26 @@ self.addEventListener('fetch', (e) => {
   );
 });
 
-// Push-Benachrichtigungen für Kim (Inhalt ist auf dem Weg verschlüsselt)
+// Mitteilungen (Inhalt ist auf dem Weg verschlüsselt). app: 'kunde' oder 'verwaltung' (ohne Angabe: Verwaltung)
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { title: 'Schlosshof', body: e.data ? e.data.text() : '' }; }
+  const kunde = d.app === 'kunde';
   e.waitUntil(self.registration.showNotification(d.title || 'Schlosshof Reitstunden', {
     body: d.body || '',
-    icon: 'assets/verwaltung-icon-192.png',
+    icon: kunde ? 'assets/icon-192.png' : 'assets/verwaltung-icon-192.png',
     badge: 'assets/icon-192.png',
-    data: { url: './verwaltung/' },
+    data: { app: kunde ? 'kunde' : 'verwaltung' },
   }));
 });
 
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const target = new URL('./verwaltung/', self.registration.scope).href;
+  const kunde = e.notification.data?.app === 'kunde';
+  const target = new URL(kunde ? './' : './verwaltung/', self.registration.scope).href;
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
     for (const c of list) {
-      if (c.url.includes('/verwaltung/') && 'focus' in c) return c.focus();
+      if (c.url.startsWith(self.registration.scope) && c.url.includes('/verwaltung') !== kunde && 'focus' in c) return c.focus();
     }
     return self.clients.openWindow(target);
   }));
