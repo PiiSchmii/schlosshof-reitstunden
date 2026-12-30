@@ -287,9 +287,9 @@ button.block { white-space: normal; }
 .cal-year { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .cal-year .mini { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; text-align: left; min-width: 0; gap: 4px; padding: 6px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); min-height: 0; font-weight: 400; color: var(--ink); }
 .cal-year .mini strong { font-size: 13px; }
-.mini-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; width: 100%; align-content: start; grid-auto-rows: 14px; }
+.mini-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; width: 100%; align-content: start; grid-auto-rows: 23px; }
 .mini-grid .md { display: block; font-style: normal; font-size: 9px; text-align: center; line-height: 14px; border-radius: 3px; color: var(--ink-soft); }
-.mini-grid .md.free, .mini-grid .md.full, .mini-grid .md.mine, .mini-grid .md.wish, .mini-grid .md.off { background: var(--c); color: #fff; font-weight: 700; }
+.mini-grid .bar { display: block; height: 3px; margin: 0 1px; border-radius: 1px; }
 .mini-grid .md.today { outline: 1.5px solid var(--ink); }
 
 .cal-time { border: 1px solid var(--line); border-radius: 12px; background: var(--paper); overflow: hidden; }
