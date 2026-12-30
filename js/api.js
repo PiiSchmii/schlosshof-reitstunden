@@ -55,8 +55,14 @@ const MESSAGES = {
   NOCH_NICHT_FREI: 'Dieser Termin ist gerade noch für die Stammkunden reserviert. Bitte versuche es in ein paar Tagen noch einmal.',
   PREIS_GEAENDERT: 'Der Preis hat sich gerade geändert. Es wurde nichts gebucht – bitte öffne die Buchung noch einmal.',
   BETRAG_UNGUELTIG: 'Bitte einen Betrag eintragen, der nicht höher ist als der offene Rest.',
-  SCHON_BEZAHLT: 'Diese Karte ist schon ganz bezahlt.',
+  SCHON_BEZAHLT: 'Das ist schon bezahlt.',
   FERIEN_UNGUELTIG: 'Bitte Name, ersten und letzten Tag prüfen (höchstens 4 Monate am Stück).',
+  ZAHLUNGSART_FEHLT: 'Bitte Bar oder PayPal antippen.',
+  DATUM_UNGUELTIG: 'Bitte das Datum prüfen. Es darf nicht in der Zukunft liegen.',
+  NICHTS_GEWAEHLT: 'Bitte antippen, was bezahlt wurde.',
+  UNTERLAGE_NICHT_GEFUNDEN: 'Diese Unterlage gibt es nicht mehr.',
+  FOTO_UNGUELTIG: 'Dieses Foto konnte nicht gespeichert werden. Bitte mach ein neues.',
+  ZU_VIELE_FOTOS: 'Mehr als 6 Fotos je Unterschrift gehen nicht.',
   AKTION_UNGUELTIG: 'Das hat nicht geklappt. Bitte lade die Seite neu.',
 };
 

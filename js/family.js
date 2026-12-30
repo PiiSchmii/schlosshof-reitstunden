@@ -249,6 +249,7 @@ function viewAccount() {
           : h('p', null, 'Noch niemand eingetragen.')),
       h('button', { class: 'block', type: 'button', onclick: renameDialog }, 'Name ändern'),
       h('p', { class: 'small' }, 'Kommt eine Person dazu, reitet jemand nicht mehr mit oder stimmt das Alter nicht? Dann sag bitte Kim Bescheid.')),
+    moneyCard(),
     h('article', { class: 'card', id: 'push-card' },
       h('h2', null, 'Mitteilungen aufs Handy'), familyPush()),
     h('article', { class: 'card' },
@@ -256,7 +257,35 @@ function viewAccount() {
       h('p', null, 'Öffne die App auf dem anderen Gerät und melde dich mit deinem Namen und deinem persönlichen Code an. Du siehst dort dieselben Buchungen und Karten.'),
       h('p', { class: 'small' }, 'Code vergessen? Kim kann ihn dir noch einmal schicken.')),
     h('button', { class: 'block', type: 'button', onclick: logout }, 'Auf diesem Gerät abmelden'),
+    statsCard(),
   ];
+}
+
+// Was ist offen, was ist im Voraus bezahlt, was wurde schon bezahlt
+const PAY_WHY = { zu_spaet: 'zu spät abgesagt', nicht_da: 'nicht gekommen' };
+const PAY_HOW = { bar: 'bar', paypal: 'PayPal' };
+function moneyCard() {
+  const a = state.account;
+  if (!a) return null;
+  const open = a.open.reduce((n, x) => n + Number(x.amount), 0);
+  const ahead = cards().filter((c) => c.paid && c.summary.available > 0);
+  const line = (left, right, sub) => h('div', { class: 'person' }, h('div', { class: 'spread' }, h('span', null, left), h('strong', { class: 'price' }, right)), sub ? h('span', { class: 'small' }, sub) : null);
+  return h('article', { class: 'card', id: 'money-card' },
+    h('h2', null, 'Bezahlen'),
+    h('p', { class: open ? 'result pay-due' : 'result' }, h('strong', null, open ? `Noch zu bezahlen: ${fmt.euro(open)}` : 'Alles bezahlt.')),
+    a.open.map((x) => line(`${x.rider}: ${x.title}`, fmt.euro(x.amount), x.kind === 'karte' ? 'Karte' : `${fmt.when(x.at)}${PAY_WHY[x.reason] ? ` · ${PAY_WHY[x.reason]}` : ''}`)),
+    ahead.length ? [h('h3', null, 'Schon im Voraus bezahlt'), ahead.map((c) => line(`${riderName(c.rider_id)}: ${c.label}`, `noch ${c.summary.available} frei`))] : null,
+    a.payments.length ? h('details', null, h('summary', null, 'Das hast du schon bezahlt'),
+      a.payments.map((p) => line(p.title, fmt.euro(p.amount), `${fmt.day(p.at)}${PAY_HOW[p.method] ? ` · ${PAY_HOW[p.method]}` : ''}`))) : null);
+}
+
+// Ganz unten, bewusst kurz und ohne Beträge
+function statsCard() {
+  const s = state.account?.stats;
+  if (!s) return null;
+  const row = (l, n) => h('div', { class: 'spread small' }, h('span', null, l), h('strong', null, String(n)));
+  return h('article', { class: 'card compact' }, h('strong', null, 'Deine Reitstunden'),
+    row('Genommen', s.taken), row('Rechtzeitig storniert', s.ontime), row('Zu spät storniert oder nicht gekommen', s.late));
 }
 
 const familyPush = () => pushControls({ role: 'family', token, hint: 'Du bekommst eine Mitteilung, wenn Kim auf eine Stornierung oder einen Terminwunsch antwortet, eine Stunde absagt oder verschiebt, deine Karte als bezahlt einträgt oder wenn du neue Termine zuerst buchen darfst.' });
@@ -570,7 +599,7 @@ function slotCard(s) {
   const cardButtons = [
     canBook && s.course ? h('button', { class: 'primary block', type: 'button', onclick: () => courseDialog(s) }, 'Ganzen Kurs buchen') : null,
     own.map((c) => h('button', { class: 'primary block', type: 'button', onclick: () => planDialog({ typeId: s.lesson_type_id, slot: s, card: c }) },
-      `Mit Karte buchen (${riderName(c.rider_id)}, noch ${c.summary.available} frei)`)),
+      `${c.prepaid ? 'Schon bezahlte Stunde buchen' : 'Mit Karte buchen'} (${riderName(c.rider_id)}, noch ${c.summary.available} frei)`)),
     canBook && !own.length && !s.course ? productsFor(s.lesson_type_id).slice(0, 3).map((p) => h('button', {
       class: 'primary block', type: 'button', onclick: () => planDialog({ typeId: s.lesson_type_id, slot: s, product: p, riderId: remaining[0].id }),
     }, `${p.lessons} Termine mit ${p.label} buchen`)) : null,
@@ -615,6 +644,8 @@ async function bookFlow(slot, remaining, btn) {
       ? h('fieldset', null, h('legend', null, 'Wer reitet?'),
           remaining.map((r, i) => h('label', { class: 'check' }, boxes[i], r.first_name)))
       : h('p', null, `Für ${remaining[0].first_name}`),
+    slot.course ? null : usableCards(slot.lesson_type_id).filter((c) => c.prepaid && remaining.some((r) => r.id === c.rider_id)).map((c) => h('p', { class: 'result' },
+      `Für ${riderName(c.rider_id)} schon bezahlt: Die Stunde wird von „${c.label}“ abgezogen (noch ${c.summary.available} frei).`)),
     h('p', { class: 'small' }, 'Kostenlos stornieren kannst du bis 24 Stunden vor Beginn.'),
   );
   const results = [];
@@ -698,7 +729,7 @@ function bookingCard(b) {
     }
   }
   if (card) {
-    if (!b.is_future) status = { war_da: h('span', { class: 'pill free' }, 'Stattgefunden – abgestempelt'), war_nicht_da: h('span', { class: 'pill info' }, 'Nicht stattgefunden – nicht abgezogen'), offen: h('span', { class: 'pill full' }, 'Kim stempelt die Stunde noch ab') }[b.attendance] || null;
+    if (!b.is_future) status = { war_da: h('span', { class: 'pill free' }, 'Stattgefunden – abgestempelt'), war_nicht_da: ci?.no_charge ? h('span', { class: 'pill info' }, 'Nicht abgezogen') : h('span', { class: 'pill full' }, 'Nicht da gewesen – abgestempelt'), offen: h('span', { class: 'pill full' }, 'Kim stempelt die Stunde noch ab') }[b.attendance] || null;
   } else if (b.is_future) {
     if (b.status === 'storno_angefragt') {
       status = h('span', { class: 'pill warn' }, 'Stornierung angefragt – Kim entscheidet');
@@ -950,7 +981,8 @@ function cardLine(b) {
     return { zurueck: 'abgesagt – nicht abgezogen', offen: 'kurzfristig abgesagt – wartet, ob jemand anderes den Platz bucht', verfallen: 'kurzfristig abgesagt, niemand nachgerückt – abgestempelt' }[b.card_credit] || 'abgesagt';
   }
   if (b.is_future) return 'gebucht';
-  return { war_da: 'stattgefunden – abgestempelt', war_nicht_da: 'nicht stattgefunden – nicht abgezogen' }[b.attendance] || 'Kim stempelt noch ab';
+  if (b.no_charge) return 'nicht abgezogen';
+  return { war_da: 'stattgefunden – abgestempelt', war_nicht_da: 'nicht da gewesen – abgestempelt' }[b.attendance] || 'Kim stempelt noch ab';
 }
 
 function riderCardView(c) {
@@ -970,7 +1002,7 @@ function riderCardView(c) {
       h('div', { class: 'lesson-boxes', role: 'img', 'aria-label': `${s.used} von ${s.total} Stunden genommen` }, boxes),
       h('p', null, h('strong', null, `${s.used} von ${s.total} genommen`), ` · ${s.booked} gebucht${s.waiting ? ` · ${s.waiting} kurzfristig abgesagt` : ''} · ${s.available} noch frei`),
       s.available ? h('button', { class: 'primary block', type: 'button', onclick: () => bookWithCardFlow(c) }, `Termine buchen (noch ${s.available} frei)`) : null,
-      usedUp ? h('p', { class: 'pay' }, 'Diese Karte ist aufgebraucht. Für weitere Stunden nimm einfach eine neue Karte.') : null,
+      usedUp && !c.prepaid ? h('p', { class: 'pay' }, 'Diese Karte ist aufgebraucht. Für weitere Stunden nimm einfach eine neue Karte.') : null,
       usedUp && product ? h('button', { class: 'block', type: 'button', onclick: () => buyCardFlow(product) }, `Neue ${product.label} nehmen`) : null,
       c.bookings.length ? h('ul', { class: 'plain small' }, c.bookings.map((b) => h('li', null, `${fmt.when(b.starts_at)} – ${cardLine(b)}`))) : null,
       payBadge(c),
