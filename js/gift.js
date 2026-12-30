@@ -1,7 +1,8 @@
 // Geschenk-Seite: ohne App und ohne Anmeldung, nur mit dem geheimen Link (…/gutschein/#link oder #link.gutschein)
 // Der Teil hinter # wird vom Browser nie an den Webserver geschickt.
 import { rpc } from './api.js';
-import { LOGO, h, clear, icon, fmt, field, run, confirmDialog } from './ui.js';
+import { LOGO, h, clear, fmt, field, run, confirmDialog } from './ui.js';
+import { giftSheet } from './sheet.js';
 
 const root = document.getElementById('root');
 let link = null; let giftId = null; let page = null; let picked = null; let giver = '';
@@ -110,13 +111,7 @@ function renderMissing(g) {
 // ---------------------------------------------------------------- 3. Gutschein
 function renderVoucher(g) {
   frame(
-    h('article', { class: 'voucher' },
-      h('div', { class: 'voucher-ribbon' }, icon('gift')),
-      h('p', { class: 'voucher-kicker' }, 'Gutschein'),
-      h('p', { class: 'voucher-for' }, 'für'), h('p', { class: 'voucher-name' }, page.name),
-      h('p', { class: 'voucher-what' }, g.title),
-      h('p', null, 'Viel Freude auf dem Pferd wünscht dir'), h('p', { class: 'voucher-from' }, g.giver),
-      h('div', { class: 'voucher-foot' }, h('img', { src: LOGO, alt: '' }), h('p', null, h('strong', null, 'Schlosshof Holzgerlingen'), h('br'), `Bezahlt am ${new Date(g.paid_at).toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin' })}`))),
+    giftSheet({ name: page.name, title: g.title, giver: g.giver, paid: new Date(g.paid_at).toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin' }) }),
     h('div', { class: 'stack no-print' },
       h('p', { class: 'result' }, h('strong', null, 'Vielen Dank!'), ` Das Geschenk ist schon bei ${page.name} gutgeschrieben. Der Gutschein ist nur zum Überreichen, er muss nicht eingelöst werden.`),
       h('button', { class: 'primary block', type: 'button', onclick: () => window.print() }, 'Gutschein ausdrucken'),
