@@ -11,6 +11,8 @@ import {
   peopleMissingDocs, showMissingDocs, reviewDocs, reviewCard, announceDocs, docSettings, cashSettings,
 } from './customers.js';
 
+import { initVouchers, loadVouchers, viewVouchers } from './vouchers.js';
+
 let root;
 let token = null;
 let state = null;
@@ -38,6 +40,7 @@ export function startOwner(el) {
   root = el;
   initCustomers({ token: () => token, state: () => state, load: () => load(), render: () => render(), cardBlock, peopleBlock, sellCard: (f) => ownerCreateCardDialog(f),
     reportCards: (id) => reports().filter((r) => r.family === id).map(reportCard), showCustomer });
+  initVouchers({ token: () => token, state: () => state, load: () => load(), render: () => { if (tab === 'gutscheine') render(); }, showCustomer });
   setUnauthorizedHandler(() => { session.clear('owner'); token = null; state = null; renderLogin('Bitte melde dich neu an.'); });
   const s = session.get('owner');
   if (s && s.token) { token = s.token; load(); } else renderLogin();
@@ -63,6 +66,7 @@ async function load() {
       rpc('owner_cancel_cases', { p_token: token }),
       rpc('owner_series_info', { p_token: token }),
       loadCustomers(ocalRange()),
+      tab === 'gutscheine' ? loadVouchers() : null,
     ]);
     state = s;
     state.cust = cust;
@@ -405,9 +409,10 @@ function render() {
     { id: 'aufgaben', label: 'Aufgaben', icon: 'tasks', count: taskCount() },
     { id: 'kalender', label: 'Kalender', icon: 'calendar' },
     { id: 'familien', label: 'Kunden', icon: 'people' },
+    { id: 'gutscheine', label: 'Gutscheine', icon: 'gift' },
     { id: 'einstellungen', label: 'Einstellungen', icon: 'gear' },
   ];
-  const content = { aufgaben: viewTasks, kalender: viewCalendar, familien: () => viewCustomers(newFamilyDialog), einstellungen: viewSettings }[tab]();
+  const content = { aufgaben: viewTasks, kalender: viewCalendar, familien: () => viewCustomers(newFamilyDialog), gutscheine: viewVouchers, einstellungen: viewSettings }[tab]();
   clear(root, h('div', { class: 'app' },
     h('header', { class: 'topbar' },
       h('img', { src: LOGO, alt: '' }),

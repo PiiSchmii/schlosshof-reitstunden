@@ -70,6 +70,8 @@ const MESSAGES = {
   PERSON_SCHON_DA: 'Diese Person ist schon in deinem Konto.',
   ZU_VIELE_PERSONEN: 'Mehr Personen gehen in einem Konto nicht. Bitte sag Kim Bescheid.',
   GUTSCHEIN_UNGUELTIG: 'Dieser Gutschein-Link gilt nicht mehr.',
+  GUTSCHEIN_UNBEZAHLT: 'Der Gutschein ist noch nicht bezahlt. Bitte trag zuerst die Bezahlung ein.',
+  GUTSCHEIN_REST: 'So viel ist auf dem Gutschein nicht mehr drauf.',
   GUTSCHEIN_BETRAG: 'Bitte trag einen Betrag von 5 bis 500 Euro ein.',
   GUTSCHEIN_AUSWAHL: 'Dieses Geschenk gibt es gerade nicht mehr. Bitte lade die Seite neu.',
   GUTSCHEIN_ZU_VIELE: 'Hier sind schon mehrere Gutscheine noch nicht bezahlt. Bitte melde dich bei Kim.',
