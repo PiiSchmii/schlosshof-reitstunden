@@ -408,3 +408,24 @@ button.choice .sub { display: block; font-size: 14px; font-weight: 400; color: v
 .two.keep { grid-template-columns: 1fr 1fr; }
 label { min-width: 0; }
 input[type="date"], input[type="time"] { min-width: 0; -webkit-appearance: none; appearance: none; }
+
+/* ---------- Gutschein ---------- */
+.gift-page .hero { min-height: 200px; }
+.gift-choice { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; }
+.gift-choice[aria-pressed="true"] { background: var(--petrol); color: #fff; }
+.gift-choice[aria-pressed="true"] .sub { color: #fff; }
+.voucher { background: var(--paper); border: 2px solid var(--saddle); outline: 1px solid var(--saddle); outline-offset: -8px; border-radius: var(--radius); padding: 32px 24px 24px; text-align: center; display: grid; gap: 6px; }
+.voucher-ribbon svg { width: 44px; height: 44px; color: var(--saddle); }
+.voucher-kicker { font-size: 34px; font-weight: 800; color: var(--petrol); line-height: 1.1; }
+.voucher-for { color: var(--ink-soft); }
+.voucher-name { font-size: 30px; font-weight: 800; line-height: 1.15; overflow-wrap: anywhere; }
+.voucher-what { font-size: 20px; font-weight: 700; color: var(--petrol); margin: 10px 0; }
+.voucher-from { font-size: 22px; font-weight: 700; overflow-wrap: anywhere; }
+.voucher-foot { display: flex; align-items: center; justify-content: center; gap: 12px; text-align: left; font-size: 14px; margin-top: 16px; }
+.voucher-foot img { width: 52px; height: 52px; }
+@media print {
+  .gift-page .hero, .gift-page .brand, .no-print { display: none !important; }
+  body { background: #fff; }
+  .login .panel { margin: 0 auto; padding: 0; max-width: 150mm; }
+  .voucher { padding: 18mm 12mm; break-inside: avoid; }
+}
