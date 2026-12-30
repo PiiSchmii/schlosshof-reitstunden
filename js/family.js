@@ -4,6 +4,7 @@ import {
   LOGO, h, clear, icon, fmt, relDay, groupByDay, toast, openDialog, confirmDialog, run, field, empty,
   toLocalInput, fromLocalInput, priceWithRewards, cancelThread, payBadge,
 } from './ui.js';
+import { giftMini } from './sheet.js';
 import { pushControls, canOfferPush } from './push.js';
 import { calendarView, dayList, savedView, saveView, startOfDay, mondayOf, addDays, FREE_LEGEND } from './calendar.js';
 import { saveToCalendar } from './ics.js';
@@ -40,7 +41,7 @@ async function load() {
   try {
     state = await rpc('family_state', { p_token: token });
     render();
-    if (!state.pending) { announceReady(); announceCancel(); announcePriority(); announceFreed(); }
+    if (!state.pending) { announceReady(); announceCancel(); announceAdded(); announcePriority(); announceFreed(); }
   } catch (e) {
     if (!state && token) clear(root, h('div', { class: 'loading' }, h('p', null, e.message)));
     else if (token) toast(e.message);
@@ -252,6 +253,7 @@ function viewAccount() {
       h('button', { class: 'block', type: 'button', onclick: renameDialog }, 'Name ändern'),
       h('p', { class: 'small' }, 'Reitet jemand nicht mehr mit oder stimmt das Alter nicht? Dann sag bitte Kim Bescheid.')),
     moneyCard(),
+    giftList(),
     h('article', { class: 'card', id: 'push-card' },
       h('h2', null, 'Mitteilungen aufs Handy'), familyPush()),
     h('article', { class: 'card' },
@@ -270,6 +272,9 @@ const dayText = (day) => fmt.short(`${day}T12:00:00`);
 // Der PayPal-Name kommt aus Kims Einstellungen und ist in der Datenbank geprüft. An PayPal geht nur der Betrag.
 const reported = (id) => (state.account?.reported || []).includes(id);
 const openItems = () => (state.account?.open || []).filter((x) => !x.reported);
+// Was von einer Stunde schon mit einem Gutschein bezahlt ist
+const giftPart = (id) => Number(state.account?.gift_parts?.[id] || 0);
+const euroGift = (n) => `${fmt.euro(n)} sind mit deinem Gutschein bezahlt.`;
 const sumOf = (list) => Math.round(list.reduce((a, x) => a + Number(x.amount), 0) * 100) / 100;
 // Alles, was für den nächsten Reittag zu bezahlen ist
 const nextItems = (n) => [...openItems(), ...n.lessons.filter((l) => Number(l.amount) > 0).map((l) => ({ ...l, kind: 'stunde' }))];
@@ -287,8 +292,9 @@ function payItem(b) {
   if (!b.is_future || b.status !== 'aktiv' || cardOfBooking(b.id) || reported(b.id) || (state.account?.settled || []).includes(b.id)) return null;
   const cc = caseOf(b.id);
   if (cc && cc.outcome !== 'kommt') return null;
-  const amount = priceWithRewards(b.price_euro, [b.last_minute_reward]).final;
-  return amount > 0 ? { id: b.id, kind: 'stunde', amount, at: b.starts_at, rider: b.rider_name || riderName(b.rider_id), title: b.type_label } : null;
+  const gift = giftPart(b.id);
+  const amount = Math.round((priceWithRewards(b.price_euro, [b.last_minute_reward]).final - gift) * 100) / 100;
+  return amount > 0 ? { id: b.id, kind: 'stunde', amount, gift, at: b.starts_at, rider: b.rider_name || riderName(b.rider_id), title: b.type_label } : null;
 }
 const withdrawPaypal = (id) => rpc('family_withdraw_paypal', { p_token: token, p_id: id });
 function paypalDialog(items, total) {
@@ -317,10 +323,12 @@ function paypalDialog(items, total) {
 function bringBlock(n) {
   const total = Number(n.total);
   if (!total && Number(n.checking) > 0) return h('p', { class: 'result' }, h('strong', null, 'Danke für deine PayPal-Zahlung!'), ` Kim schaut nach, ob ${fmt.euro(n.checking)} angekommen sind. Du musst kein Geld mitbringen.`);
-  if (!total) return h('p', { class: 'result' }, h('strong', null, 'Schon alles bezahlt.'), ' Du musst kein Geld mitbringen.');
+  const gift = n.lessons.reduce((a, l) => a + Number(l.gift || 0), 0);
+  if (!total) return h('p', { class: 'result' }, h('strong', null, 'Schon alles bezahlt.'), ` ${gift ? `${euroGift(gift)} ` : ''}Du musst kein Geld mitbringen.`);
   const today = total - Number(n.open);
   return [
     h('p', { class: 'bring' }, 'Bitte denk an den Betrag: ', h('strong', null, fmt.euro(total))),
+    gift ? h('p', { class: 'result' }, euroGift(gift)) : null,
     Number(n.open) > 0 ? h('p', { class: 'small' }, `${today > 0 ? `${fmt.euro(today)} für die Reitstunde und ` : ''}${fmt.euro(n.open)}, die noch offen sind. Genaueres steht unter „Konto“.`) : null,
     h('p', { class: 'small' }, howToPay()), paypalButton(nextItems(n))];
 }
@@ -366,6 +374,7 @@ function bookedDialog(title, { slots, riders, asked = false, extra = null }) {
   const label = fresh[0]?.type_label || 'Reitstunde';
   const cardIds = fresh.map((b) => cardOfBooking(b.id)?.id).filter(Boolean);
   const single = fresh.map(payItem).filter(Boolean);
+  const gift = fresh.reduce((a, b) => a + giftPart(b.id), 0);
   const items = [...single, ...openItems().filter((x) => x.kind === 'karte' && cardIds.includes(x.id))];
   const each = starts.length > 1 && items.length === single.length && single.every((x) => x.amount === single[0].amount);
   const money = asked ? h('p', null, 'Kim schaltet deine Karte noch frei. So lange ist alles für dich reserviert.')
@@ -380,7 +389,7 @@ function bookedDialog(title, { slots, riders, asked = false, extra = null }) {
         starts.length === 1 ? h('strong', null, `${label} am ${fmt.day(starts[0])} um ${fmt.time(starts[0])} Uhr`)
           : [h('strong', null, label), h('ul', { class: 'plain small' }, starts.map((d) => h('li', null, fmt.when(d))))],
         h('p', null, riders.map(riderName).join(' und '))),
-      extra, money, calendarButton(fresh.filter(firm))),
+      extra, gift ? h('p', { class: 'result' }, euroGift(gift)) : null, money, calendarButton(fresh.filter(firm))),
     actions: [{ label: 'Alles klar', class: 'block' }],
   });
 }
@@ -429,6 +438,7 @@ function moneyCard() {
   const items = openItems(); const open = sumOf(items);
   const checking = (a.reports || []).filter((r) => r.status === 'offen'); const missing = (a.reports || []).filter((r) => r.status === 'nicht_da');
   const ahead = cards().filter((c) => c.paid && c.summary.available > 0);
+  const vouchers = (a.gifts || []).filter((g) => g.kind === 'betrag' && g.status === 'bezahlt' && Number(g.left) > 0);
   const coming = (state.bookings || []).map(payItem).filter(Boolean).sort((x, y) => new Date(x.at) - new Date(y.at));
   const line = (left, right, sub) => h('div', { class: 'person' }, h('div', { class: 'spread' }, h('span', null, left), h('strong', { class: 'price' }, right)), sub ? h('span', { class: 'small' }, sub) : null);
   return h('article', { class: 'card', id: 'money-card' },
@@ -439,9 +449,10 @@ function moneyCard() {
     open || !checking.length ? h('p', { class: open ? 'result pay-due' : 'result' }, h('strong', null, open ? `Bitte bezahle noch: ${fmt.euro(open)}` : coming.length ? 'Gerade ist nichts offen. Danke!' : 'Alles bezahlt. Danke!')) : null,
     paypalButton(items),
     items.map((x) => line(`${x.rider}: ${x.title}`, fmt.euro(x.amount), x.kind === 'karte' ? 'Karte' : `${fmt.when(x.at)}${PAY_WHY[x.reason] ? ` · ${PAY_WHY[x.reason]}` : ''}`)),
-    coming.length ? [h('h3', null, 'Für deine nächsten Reitstunden'), coming.slice(0, 5).map((x) => [line(`${x.rider}: ${x.title}`, fmt.euro(x.amount), fmt.when(x.at)), paypalButton([x], 'small')]),
+    coming.length ? [h('h3', null, 'Für deine nächsten Reitstunden'), coming.slice(0, 5).map((x) => [line(`${x.rider}: ${x.title}`, fmt.euro(x.amount), `${fmt.when(x.at)}${x.gift ? ` · ${fmt.euro(x.gift)} schon mit Gutschein bezahlt` : ''}`), paypalButton([x], 'small')]),
       coming.length > 5 ? h('p', { class: 'small' }, 'Alle weiteren stehen unter „Gebucht“.') : null] : null,
-    ahead.length ? [h('h3', null, 'Schon im Voraus bezahlt'), ahead.map((c) => line(`${riderName(c.rider_id)}: ${c.label}`, `noch ${c.summary.available} frei`))] : null,
+    ahead.length || vouchers.length ? [h('h3', null, 'Schon im Voraus bezahlt'), ahead.map((c) => line(`${riderName(c.rider_id)}: ${c.label}`, `noch ${c.summary.available} frei`)),
+      vouchers.map((g) => line(`${g.name}: Gutschein von ${g.giver}`, `noch ${fmt.euro(g.left)}`))] : null,
     a.payments.length ? h('details', null, h('summary', null, 'Das hast du schon bezahlt'),
       a.payments.map((p) => line(p.title, fmt.euro(p.amount), `${fmt.day(p.at)}${PAY_HOW[p.method] ? ` · ${PAY_HOW[p.method]}` : ''}`))) : null);
 }
@@ -821,7 +832,7 @@ function viewSlots() {
       freeDays: state.free_days,
       items, view: cal.view, cursor: cal.cursor, selected: cal.selected,
       legend: [{ color: 'free', label: 'frei' }, { color: 'full', label: 'ausgebucht' }, { color: 'mine', label: 'von dir gebucht' }, { color: 'wish', label: 'von dir angefragt' },
-        ...(items.some((i) => i.color === 'off') ? [{ color: 'off', label: 'abgelehnt' }] : []), ...(items.some((i) => i.color === 'past') ? [{ color: 'past', label: 'vorbei' }] : []), ...FREE_LEGEND],
+        ...(items.some((i) => i.color === 'off') ? [{ color: 'off', label: 'abgelehnt' }] : []), ...FREE_LEGEND],
       onChange: (next) => { Object.assign(cal, next); saveView(CAL_KEY, cal.view); render(); },
       dayDetail: (date, list) => dayList(list, calDetail),
     }), weekFree()];
@@ -889,6 +900,8 @@ async function bookFlow(slot, remaining, btn) {
       : h('p', null, `Für ${remaining[0].first_name}`),
     slot.course ? null : usableCards(slot.lesson_type_id).filter((c) => c.prepaid && remaining.some((r) => r.id === c.rider_id)).map((c) => h('p', { class: 'result' },
       `Für ${riderName(c.rider_id)} schon bezahlt: Die Stunde wird von „${c.label}“ abgezogen (noch ${c.summary.available} frei).`)),
+    (state.account?.gifts || []).filter((g) => g.kind === 'betrag' && g.status === 'bezahlt' && Number(g.left) > 0 && remaining.some((r) => r.id === g.rider)).map((g) => h('p', { class: 'result' },
+      `Gutschein von ${g.giver} für ${g.name}: Bis zu ${fmt.euro(g.left)} werden von allein abgezogen.`)),
     h('p', { class: 'small' }, 'Kostenlos stornieren kannst du bis 24 Stunden vor Beginn.'),
   );
   const results = [];
@@ -929,7 +942,7 @@ function viewBookings() {
     h('h1', null, 'Meine Stunden'),
     switcher('Stunden anzeigen', [['gebucht', 'Gebucht'], ['vergangen', 'Vergangen']], bookedView, (v) => { bookedView = v; }),
     bookedView === 'gebucht'
-      ? [cases().filter((c) => c.outcome === 'storniert' && c.is_future).map(cancelledCaseCard),
+      ? [cases().filter((c) => c.status === 'storniert' && c.outcome && c.is_future).map(cancelledCaseCard),
         future.filter(firm).length > 1 ? calendarButton(future.filter(firm)) : null,
         future.length ? future.map(bookingCard) : empty('Du hast gerade keine Stunden gebucht.')]
       : [h('p', { class: 'muted small' }, 'Deine Stunden der letzten 2 Monate, die neueste zuerst.'),
@@ -950,6 +963,9 @@ function bookingCard(b) {
   const cc = caseOf(b.id);
   const card = cardOfBooking(b.id);
   const ci = card ? cardBookingInfo(b.id) : null;
+  const gift = card ? 0 : giftPart(b.id);
+  const rest = Math.max(0, Math.round((pay.final - gift) * 100) / 100);
+  if (gift && b.status !== 'storniert') rewards.push(h('p', null, h('span', { class: 'pill free' }, `${fmt.euro(gift)} mit Gutschein bezahlt`)));
   const toPay = payItem(b);
   if (toPay) rewards.push(paypalButton([toPay], 'small'));
   else if (b.is_future && reported(b.id)) rewards.push(h('p', null, h('span', { class: 'pill info' }, 'PayPal gemeldet, Kim schaut nach')));
@@ -970,10 +986,11 @@ function bookingCard(b) {
     if (b.status === 'storno_angefragt') {
       status = h('span', { class: 'pill warn' }, 'Stornierung angefragt – Kim entscheidet');
       actions = [cc ? caseThread(cc) : null, h('div', { class: 'row' },
+        cc ? h('button', { class: 'small primary', type: 'button', onclick: () => caseSubDialog(b) }, cc.sub_name ? 'Anderen Namen nennen' : 'Jemand anderes kann reiten') : null,
         cc ? h('button', { class: 'small', type: 'button', onclick: () => caseTextDialog(b) }, 'Nachricht schreiben') : null,
         h('button', { class: 'small', type: 'button', onclick: (e) => withdraw(b, e.currentTarget) }, 'Anfrage zurückziehen'))];
     } else if (cc && cc.outcome !== 'kommt') {
-      [status, actions] = casePart(b, cc, pay.final);
+      [status, actions] = casePart(b, cc, rest);
     } else if (b.can_cancel_free) {
       actions = h('button', { class: 'danger small', type: 'button', onclick: (e) => cancel(b, e.currentTarget) }, 'Stunde stornieren');
     } else {
@@ -982,7 +999,7 @@ function bookingCard(b) {
         h('p', { class: 'small' }, 'Weniger als 24 Stunden vorher: Kim muss zustimmen.'));
     }
   } else if (cc && cc.outcome === 'bezahlen') {
-    [status, actions] = casePart(b, cc, pay.final);
+    [status, actions] = casePart(b, cc, rest);
   } else {
     status = {
       war_da: h('span', { class: 'pill free' }, 'War da'),
@@ -993,7 +1010,7 @@ function bookingCard(b) {
   if (!card && b.is_future && b.status === 'aktiv' && !(cc && cc.outcome)) {
     const done = (state.account?.settled || []).includes(b.id);
     if (reported(b.id) && !done) rewards.unshift(h('p', null, h('span', { class: 'pill info' }, 'Mit PayPal bezahlt, Kim schaut noch nach')));
-    else if (done || pay.final > 0) rewards.unshift(h('p', null, h('span', { class: done ? 'pill free' : 'pill warn' }, done ? 'Schon bezahlt' : `Bitte mitbringen: ${fmt.euro(pay.final)}`)));
+    else if (done || rest > 0) rewards.unshift(h('p', null, h('span', { class: done ? 'pill free' : 'pill warn' }, done ? 'Schon bezahlt' : `Bitte mitbringen: ${fmt.euro(rest)}`)));
   }
   return h('article', { class: 'card' },
     h('div', { class: 'spread' },
@@ -1021,7 +1038,8 @@ const caseThread = (c) => cancelThread(c.messages, 'kunde', { owner: 'Kim', kund
 // Klares Ergebnis in einem Satz
 function caseResult(c, price) {
   return {
-    ersatz: `${c.sub_name || 'Jemand anderes'} übernimmt die Reitstunde${c.orig_name ? ` von ${c.orig_name}` : ''}.`,
+    ersatz: c.status === 'storniert' ? `${c.orig_name ? `${c.orig_name} wurde` : 'Du wurdest'} erfolgreich ausgetragen. ${c.sub_name || 'Jemand anderes'} übernimmt die Reitstunde, du musst nichts bezahlen.`
+      : `${c.sub_name || 'Jemand anderes'} übernimmt die Reitstunde${c.orig_name ? ` von ${c.orig_name}` : ''}.`,
     bezahlen: `Du musst die Reitstunde wegen kurzfristiger Absage bezahlen${price != null ? `: ${fmt.euro(price)}` : ''}.`,
     storniert: 'Die Reitstunde ist storniert. Du musst nichts bezahlen.',
     kommt: 'Die Reitstunde bleibt gebucht.',
@@ -1075,7 +1093,7 @@ function caseSubDialog(b) {
     body: h('div', { class: 'form-grid' },
       h('p', null, `Wer reitet statt ${b.rider_name} am ${fmt.when(b.starts_at)}?`),
       others.length ? field('Wer?', sel) : null, nameField, field('Nachricht an Kim (freiwillig)', text),
-      h('p', { class: 'small' }, 'Kim schaut, ob das passt, und bestätigt es dir hier.')),
+      h('p', { class: 'small' }, `Reitet die Person auch am Schlosshof, trägt Kim sie ein. ${b.rider_name} wird dann ausgetragen und du musst nichts bezahlen.`)),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       { label: 'An Kim schicken', class: 'primary', onClick: async () => {
@@ -1133,7 +1151,7 @@ function announceCancel() {
       return h('div', { class: 'stack' },
         h('p', null, h('strong', null, `${c.orig_name || ''} · ${c.type_label}`), h('br'), fmt.when(c.starts_at)),
         c.outcome
-          ? h('p', { class: c.outcome === 'bezahlen' ? 'result pay-due' : 'result' }, h('strong', null, caseResult(c, b ? priceWithRewards(b.price_euro, [b.last_minute_reward]).final : null)))
+          ? h('p', { class: c.outcome === 'bezahlen' ? 'result pay-due' : 'result' }, h('strong', null, caseResult(c, b ? priceWithRewards(b.price_euro, [b.last_minute_reward]).final - giftPart(b.id) : null)))
           : h('p', null, m.kind === 'ablehnung' ? 'Kim hat die Stornierung abgelehnt. Bitte antworte, wie es weitergeht.' : 'Kim hat dir geschrieben.'),
         m.body ? h('div', { class: 'bubble' }, h('p', { class: 'who' }, 'Kim'), h('p', { class: 'pre' }, m.body)) : null);
     })),
@@ -1144,13 +1162,48 @@ function announceCancel() {
   });
 }
 
+// Kim hat dich statt jemand anderem eingetragen: einmal als Fenster zeigen
+const ADDED_KEY = 'schlosshof.addedSeen';
+function announceAdded() {
+  if (document.querySelector('dialog[open]')) return;
+  const seen = JSON.parse(localStorage.getItem(ADDED_KEY) || '[]');
+  const fresh = (state.added || []).filter((x) => !seen.includes(x.id));
+  if (!fresh.length) return;
+  localStorage.setItem(ADDED_KEY, JSON.stringify([...seen, ...fresh.map((x) => x.id)].slice(-100)));
+  openDialog({
+    title: 'Du wurdest zu einer Reitstunde hinzugefügt',
+    body: h('div', { class: 'stack' }, fresh.map((x) => h('div', { class: 'booked-what' }, h('strong', null, `${x.rider}: ${x.title}`), h('p', null, `${relDay(x.at)}, ${fmt.time(x.at)} Uhr`),
+      h('p', null, Number(x.amount) > 0 ? `Bitte denk an den Betrag: ${fmt.euro(x.amount)}` : 'Du musst kein Geld mitbringen.'))),
+    h('p', null, 'Es ist ein Platz frei geworden und Kim hat dich eingetragen. Passt es nicht? Dann sag Kim bitte gleich Bescheid.')),
+    actions: [{ label: 'Ansehen', class: 'block', onClick: () => { tab = 'meine'; bookedView = 'gebucht'; render(); window.scrollTo(0, 0); } }, { label: 'Alles klar', class: 'primary block' }],
+  });
+}
+
+// Weniger als 24 Stunden vorher: gleich fragen, ob jemand anderes reiten kann
+async function cancelLate(b) {
+  const name = h('input', { maxlength: 60, autocomplete: 'off', placeholder: 'z. B. Leonie' });
+  const ok = await openDialog({
+    title: 'Stornierung anfragen',
+    body: h('div', { class: 'form-grid' },
+      h('p', null, `Die Stunde von ${b.rider_name} beginnt in weniger als 24 Stunden. Kim muss die Stornierung bestätigen.`),
+      field('Kann jemand anderes reiten? (freiwillig)', name, `Trag den Namen ein. Reitet die Person auch am Schlosshof, trägt Kim sie ein und ${b.rider_name} wird ausgetragen.`)),
+    actions: [{ label: 'Abbrechen', class: 'ghost', value: false }, { label: 'Stornierung anfragen', class: 'danger', onClick: async () => {
+      const sub = name.value.trim();
+      const res = await rpc('family_cancel', { p_token: token, p_booking: b.id });
+      if (sub && res === 'angefragt') {
+        try { await rpc('family_cancel_reply', { p_token: token, p_booking: b.id, p_kind: 'vorschlag', p_rider: null, p_name: sub, p_text: null }); } catch { toast('Angefragt. Der Name kam nicht an, bitte trag ihn unter „Gebucht“ noch einmal ein.'); return true; }
+      }
+      toast(res === 'storniert' ? 'Stunde storniert.' : 'Anfrage an Kim gesendet.');
+      return true;
+    } }],
+  });
+  if (ok === true) load();
+}
+
 async function cancel(b, btn) {
   const late = !b.can_cancel_free;
-  const ok = await confirmDialog(
-    late ? 'Stornierung anfragen' : 'Stunde stornieren',
-    late ? `Die Stunde von ${b.rider_name} beginnt in weniger als 24 Stunden. Kim muss die Stornierung bestätigen.`
-         : `Möchtest du die Stunde von ${b.rider_name} am ${fmt.when(b.starts_at)} stornieren?`,
-    late ? 'Stornierung anfragen' : 'Stunde stornieren', true);
+  if (late) { cancelLate(b); return; }
+  const ok = await confirmDialog('Stunde stornieren', `Möchtest du die Stunde von ${b.rider_name} am ${fmt.when(b.starts_at)} stornieren?`, 'Stunde stornieren', true);
   if (!ok) return;
   const res = await run(btn, () => rpc('family_cancel', { p_token: token, p_booking: b.id }));
   if (res === 'storniert') toast('Stunde storniert.');
@@ -1208,19 +1261,20 @@ function giftWishCard() {
   if (!state.riders.length) return null;
   return h('article', { class: 'card highlight', id: 'gift-card' },
     h('div', { class: 'bonus' }, icon('gift'), 'Reitgutschein wünschen'),
-    h('p', null, 'Zum Geburtstag oder zu Weihnachten: Schick Oma, Opa oder Freunden einen Link. Sie suchen das Geschenk aus und bezahlen, ganz ohne App.'),
+    h('p', null, 'Zum Geburtstag oder zu Weihnachten: Schick Oma, Opa oder Freunden einen Link. Sie suchen eine Reitstunde, eine Karte oder einen eigenen Betrag aus und bezahlen, ganz ohne App.'),
     h('button', { class: 'primary block', type: 'button', onclick: giftDialog }, 'Gutschein-Link verschicken'));
 }
-// Offene und geschenkte Gutscheine der letzten 12 Monate
+// Alle Gutscheine klein mit Stempel; eingelöste bleiben 12 Monate stehen
 function giftList() {
   const list = state.account?.gifts || [];
   if (!list.length) return null;
-  const line = (g) => h('div', { class: 'person' }, h('strong', null, `${g.giver} schenkt ${riderName(g.rider)}`), h('p', null, g.title),
-    g.status === 'offen' ? h('p', { class: 'small' }, 'Noch nicht bezahlt. Du kannst schon Termine buchen. Sobald Kim das Geld hat, werden sie damit bezahlt.')
-      : h('a', { href: giftUrl(g.link, g.id), target: '_blank', rel: 'noopener' }, 'Gutschein ansehen'));
-  const open = list.filter((g) => g.status === 'offen'); const done = list.filter((g) => g.status !== 'offen');
-  return h('article', { class: 'card compact' }, h('h2', null, 'Geschenke'), open.map(line),
-    done.length ? h('details', { open: !open.length }, h('summary', null, 'Schon bezahlt'), done.map(line)) : null);
+  const line = (g) => giftMini(g, {
+    note: g.status === 'offen' ? 'Du kannst schon Termine buchen. Sobald Kim das Geld hat, werden sie damit bezahlt.'
+      : Number(g.left) > 0 ? 'Wird beim Buchen von allein abgezogen.' : null,
+    big: g.status === 'offen' ? null : h('a', { class: 'btn-link', href: giftUrl(g.link, g.id), target: '_blank', rel: 'noopener' }, 'Zum Ausdrucken öffnen') });
+  const old = list.filter((g) => g.done || g.refunded); const now = list.filter((g) => !old.includes(g));
+  return h('article', { class: 'card', id: 'gift-list' }, h('h2', null, 'Deine Gutscheine'), now.map(line),
+    old.length ? h('details', { open: !now.length }, h('summary', null, 'Schon eingelöst'), old.map(line)) : null);
 }
 function giftDialog() {
   const who = h('select', { onchange: () => show() }, state.riders.map((r) => h('option', { value: r.id }, r.first_name)));

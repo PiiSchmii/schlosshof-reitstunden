@@ -1,6 +1,7 @@
 // Verwaltung: Kundenseite (immer gleich aufgebaut), Zahlungen, Guthaben, Unterschriften, Kassenbuch
 import { rpc } from './api.js';
 import { h, clear, fmt, toast, openDialog, confirmDialog, run, field, empty } from './ui.js';
+import { giftMini } from './sheet.js';
 
 // owner.js reicht hier herein, was gemeinsam gebraucht wird: token(), state(), load(), render(), cardBlock(c), peopleBlock(f), sellCard(f), reportCards(familyId), showCustomer(id)
 let ctx;
@@ -66,7 +67,9 @@ function payFields() {
 export { payFields };
 
 // ---------------------------------------------------------------- Eine Stunde: war da? bezahlt?
-// b: { id, family, name, title, price, paid, method, no_charge, card, attendance, over }
+// b: { id, family, name, title, price, gift, paid, method, no_charge, card, attendance, over }; price = Rest nach Gutschein
+const plusGift = (b) => (Number(b.gift) > 0 ? `, dazu ${fmt.euro(b.gift)} mit Gutschein` : '');
+const onlyGift = (b) => !b.card && !b.paid && !b.no_charge && Number(b.gift) > 0 && !(Number(b.price) > 0);
 export function lessonDialog(b, { ask = false } = {}) {
   const done = (fn, okText) => async () => { await fn(); toast(okText); ctx.load(); };
   const pay = (method) => done(() => call('owner_pay', { p_family: b.family, p_bookings: [b.id], p_cards: null, p_method: method, p_on: null }), `Bezahlt (${METHOD[method]}).`);
@@ -77,9 +80,10 @@ export function lessonDialog(b, { ask = false } = {}) {
   };
   const open = !b.card && !b.paid && !b.no_charge && Number(b.price) > 0;
   const text = b.card ? (b.no_charge ? 'Von der Karte wird nichts abgezogen.' : b.attendance === 'war_nicht_da' ? `War nicht da. Die Stunde ist von „${b.card}“ abgezogen.` : `Geht von „${b.card}“ ab.`)
-    : b.paid ? `Bezahlt: ${fmt.euro(b.price)}${b.method ? ` (${METHOD[b.method]})` : ''}`
+    : onlyGift(b) ? `Mit Gutschein bezahlt: ${fmt.euro(b.gift)}`
+    : b.paid ? `Bezahlt: ${fmt.euro(b.price)}${b.method ? ` (${METHOD[b.method]})` : ''}${plusGift(b)}`
       : b.no_charge ? (b.no_charge === 'vorher' ? 'Diese Stunde war vor der Einführung der Bezahlliste.' : 'Diese Stunde kostet nichts (Ausnahme).')
-        : b.attendance === 'war_nicht_da' ? `War nicht da, muss aber trotzdem bezahlen: ${fmt.euro(b.price)}` : `Zu bezahlen: ${fmt.euro(b.price)}`;
+        : b.attendance === 'war_nicht_da' ? `War nicht da, muss aber trotzdem bezahlen: ${fmt.euro(b.price)}` : `Zu bezahlen: ${fmt.euro(b.price)}${Number(b.gift) > 0 ? `. ${fmt.euro(b.gift)} sind schon mit Gutschein bezahlt.` : ''}`;
   openDialog({
     title: ask ? `Hat ${b.name} bezahlt?` : b.name,
     body: h('div', { class: 'stack' }, h('p', null, b.title), h('p', { class: open && b.over ? 'result pay-due' : 'result' }, h('strong', null, text)),
@@ -99,9 +103,10 @@ export function lessonDialog(b, { ask = false } = {}) {
 // Anzeige an einer Einzelstunde im Kalender
 export function moneyPill(m, over) {
   if (!m) return null;
-  if (m.paid) return h('span', { class: 'pay-badge yes' }, `Bezahlt${m.method ? ` (${METHOD[m.method]})` : ''}`);
+  if (onlyGift(m)) return h('span', { class: 'pay-badge yes' }, 'Mit Gutschein bezahlt');
+  if (m.paid) return h('span', { class: 'pay-badge yes' }, `Bezahlt${m.method ? ` (${METHOD[m.method]})` : ''}${plusGift(m)}`);
   if (m.no_charge) return m.no_charge === 'kostenlos' ? h('span', { class: 'pill' }, 'Kostenlos') : null;
-  return Number(m.price) > 0 ? h('span', { class: `pay-badge ${over ? 'no' : 'new'}` }, `${fmt.euro(m.price)} ${over ? 'offen' : 'noch nicht bezahlt'}`) : null;
+  return Number(m.price) > 0 ? h('span', { class: `pay-badge ${over ? 'no' : 'new'}` }, `${fmt.euro(m.price)} ${over ? 'offen' : 'noch nicht bezahlt'}${plusGift(m)}`) : null;
 }
 
 // ---------------------------------------------------------------- Zahlung für mehrere Sachen eintragen
@@ -370,6 +375,7 @@ export function viewCustomers(onNew) {
         h('span', { class: 'row' }, i ? lightBadge(i.stats) : h('span', { class: 'pill warn' }, 'Wartet auf Freigabe'),
           (cust().reports || []).some((x) => x.family === f.id) ? h('span', { class: 'pill asked' }, 'PayPal bitte prüfen') : null,
           i && Number(i.open) > 0 ? h('span', { class: 'pill danger' }, `${fmt.euro(i.open)} offen`) : null,
+          i && Number(i.gift_left) > 0 ? h('span', { class: 'pill info' }, `Gutschein: noch ${fmt.euro(i.gift_left)}`) : null,
           i && i.ahead > 0 ? h('span', { class: 'pill info' }, `${n1(i.ahead, 'Stunde', 'Stunden')} im Voraus`) : null,
           miss ? h('span', { class: 'pill warn' }, 'Unterschrift fehlt') : null, f.active ? null : h('span', { class: 'pill full' }, 'Deaktiviert'))),
       h('span', { class: 'go', 'aria-hidden': 'true' }, '›'));
@@ -390,7 +396,7 @@ function more(key, items, render, first = 6) {
 }
 
 function lessonState(x) {
-  const pay = () => (x.card ? (x.no_charge ? 'nicht abgezogen' : x.prepaid ? 'im Voraus bezahlt' : x.card) : x.paid ? `${fmt.euro(x.price)} bezahlt${x.method ? `, ${METHOD[x.method]}` : ''}` : x.no_charge === 'kostenlos' ? 'kostenlos' : x.no_charge ? '' : Number(x.price) > 0 ? `${fmt.euro(x.price)} ${x.over ? 'offen' : 'noch nicht bezahlt'}` : '');
+  const pay = () => (x.card ? (x.no_charge ? 'nicht abgezogen' : x.gift_card ? 'mit Gutschein bezahlt' : x.prepaid ? 'im Voraus bezahlt' : x.card) : onlyGift(x) ? `${fmt.euro(x.gift)} mit Gutschein bezahlt` : x.paid ? `${fmt.euro(x.price)} bezahlt${x.method ? `, ${METHOD[x.method]}` : ''}${plusGift(x)}` : x.no_charge === 'kostenlos' ? 'kostenlos' : x.no_charge ? '' : Number(x.price) > 0 ? `${fmt.euro(x.price)} ${x.over ? 'offen' : 'noch nicht bezahlt'}${plusGift(x)}` : '');
   const due = !x.card && !x.paid && !x.no_charge && x.over && Number(x.price) > 0;
   const m = {
     ausgefallen: ['new', 'Von dir abgesagt'], von_dir: ['new', 'Von dir ausgetragen'], rechtzeitig: ['part', 'Rechtzeitig abgesagt'],
@@ -404,11 +410,22 @@ function historyRow(f, x) {
   const s = lessonState(x); const editable = ['aktiv', 'zu_spaet_zahlen'].includes(x.state);
   const inner = [h('span', { class: 'spread' }, h('strong', null, fmt.when(x.at)), h('span', { class: `pay-badge ${s.cls}` }, s.text)),
     h('span', { class: 'small' }, `${new Date(x.at).getFullYear() === new Date().getFullYear() ? '' : `${date(x.at)} · `}${x.rider} · ${x.type}${x.holiday ? ' · in den Ferien' : ''}`), s.money ? h('span', { class: s.due ? 'small due' : 'small' }, s.money) : null];
-  return editable ? h('button', { class: 'person line', type: 'button', onclick: () => lessonDialog({ id: x.id, family: f.id, name: x.rider, title: `${x.type}, ${fmt.when(x.at)}`, price: x.price, paid: x.paid, method: x.method, no_charge: x.no_charge, card: x.card, attendance: x.attendance, over: x.over }) }, inner)
+  return editable ? h('button', { class: 'person line', type: 'button', onclick: () => lessonDialog({ id: x.id, family: f.id, name: x.rider, title: `${x.type}, ${fmt.when(x.at)}`, price: x.price, gift: x.gift, paid: x.paid, method: x.method, no_charge: x.no_charge, card: x.card, attendance: x.attendance, over: x.over }) }, inner)
     : h('div', { class: 'person line' }, inner);
 }
 const OPEN_WHY = { zu_spaet: 'zu spät abgesagt', nicht_da: 'war nicht da' };
 const payRow = (p) => h('div', { class: 'person' }, h('div', { class: 'spread' }, h('span', null, p.title), h('strong', { class: 'price' }, fmt.euro(p.amount))), h('span', { class: 'small' }, `${date(p.at)} · ${METHOD[p.method]}`));
+
+// ---------------------------------------------------------------- Gutscheine des Kunden: was wurde geschenkt, was ist eingelöst
+function giftRefund(g) {
+  const back = (method) => async () => { const r = await call('owner_gift_refund', { p_id: g.id, p_method: method }); toast(`${fmt.euro(r.sum)} als zurückgezahlt eingetragen.`); ctx.load(); };
+  openDialog({ title: 'Gutschein zurückzahlen', body: h('div', { class: 'stack' }, h('p', null, `Vom Gutschein von ${g.giver} sind noch `, h('strong', null, fmt.euro(g.left)), ' übrig. Danach ist dieser Betrag weg.'),
+    h('p', { class: 'small' }, 'Die App überweist nichts. Du gibst das Geld selbst zurück, hier wird es nur eingetragen.')),
+  actions: [{ label: 'Bar zurückgegeben', class: 'danger block', onClick: back('bar') }, { label: 'Mit PayPal zurückgegeben', class: 'danger block', onClick: back('paypal') }, { label: 'Abbrechen', class: 'ghost block' }] });
+}
+const giftRow = (g) => giftMini(g, {
+  note: g.status === 'offen' ? `${fmt.euro(g.amount)}, will ${g.method === 'paypal' ? 'mit PayPal' : 'bar'} bezahlen. Die Frage dazu steht bei deinen Aufgaben.` : `${fmt.euro(g.amount)} bezahlt am ${date(g.paid_at)}, ${METHOD[g.method]}`,
+  extra: g.kind === 'betrag' && g.status === 'bezahlt' && Number(g.left) > 0 ? h('button', { class: 'small ghost', type: 'button', onclick: () => giftRefund(g) }, 'Geld zurückgeben') : null });
 
 function customerPage(f) {
   const d = view.detail;
@@ -417,6 +434,7 @@ function customerPage(f) {
   const s = d.stats; const open = d.open.reduce((a, x) => a + Number(x.amount), 0);
   const cards = ctx.state().cardInfo.cards.filter((c) => c.family_id === f.id);
   const ahead = cards.filter((c) => c.paid_at).reduce((a, c) => a + c.summary.available, 0);
+  const gifts = d.gifts || []; const giftLeft = gifts.filter((g) => g.kind === 'betrag' && g.status === 'bezahlt').reduce((a, g) => a + Number(g.left), 0);
   const been = d.history.filter((x) => x.state === 'aktiv' && x.over && x.attendance === 'war_da');
   const parts = [[been.filter((x) => x.card && !x.prepaid).length, 'mit Karte'], [been.filter((x) => !x.card || x.prepaid).length, 'einzeln'], [been.filter((x) => x.holiday).length, 'davon in den Ferien']].filter(([n]) => n);
   return [
@@ -425,7 +443,7 @@ function customerPage(f) {
     ctx.reportCards(f.id),
     h('div', { class: 'tiles' },
       tile('Noch offen', fmt.euro(open), open ? n1(d.open.length, 'Posten', 'Posten') : 'alles bezahlt', open ? 'bad' : 'good'),
-      tile('Im Voraus bezahlt', n1(ahead, 'Stunde', 'Stunden'), ahead ? 'noch frei' : ''),
+      tile('Im Voraus bezahlt', n1(ahead, 'Stunde', 'Stunden'), giftLeft ? `und ${fmt.euro(giftLeft)} Gutschein` : ahead ? 'noch frei' : ''),
       tile('Umsatz dieses Jahr', fmt.euro(d.revenue.year), `gesamt ${fmt.euro(d.revenue.total)}`),
       tile('War da', `${s.taken} ×`, `${s.booked} × gebucht`)),
     h('button', { class: 'primary block', type: 'button', onclick: () => payDialogFamily(f, d) }, 'Zahlung eintragen'),
@@ -434,6 +452,7 @@ function customerPage(f) {
       h('button', { type: 'button', onclick: () => ctx.sellCard(f) }, 'Karte verkauft')),
     block('Noch zu bezahlen', d.open.length ? d.open.map((x) => h('div', { class: 'person' }, h('div', { class: 'spread' }, h('span', null, `${x.rider}: ${x.title}`), h('strong', { class: 'price due' }, fmt.euro(x.amount))),
       h('span', { class: 'small' }, x.kind === 'karte' ? 'Rest der Karte' : `${fmt.when(x.at)}${OPEN_WHY[x.reason] ? ` · ${OPEN_WHY[x.reason]}` : ''}`))) : h('p', { class: 'small' }, 'Nichts offen.')),
+    gifts.length ? block('Gutscheine', more('gutscheine', gifts, giftRow, 3)) : null,
     block('Karten und Stunden im Voraus', cards.length ? cards.map(ctx.cardBlock) : h('p', { class: 'small' }, 'Gerade keine.')),
     block('Zuverlässigkeit', h('div', null, lightBadge(s)),
       h('div', { class: 'facts' }, [['War da', s.taken], ['Rechtzeitig abgesagt', s.ontime], ['Zu spät abgesagt', s.late], ['Nicht gekommen', s.no_show]].map(([l, n]) => h('div', { class: 'spread' }, h('span', null, l), h('strong', null, String(n))))),

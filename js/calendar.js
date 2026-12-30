@@ -56,7 +56,7 @@ export const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padS
 
 // Blau ist nur das Wochenende, auch in den Ferien
 const we = (d) => (d.getDay() % 6 === 0 ? 'we' : '');
-export const FREE_LEGEND = [{ color: 'we', label: 'Sa. und So.' }, { color: 'fk ferien', label: 'Ferien' }, { color: 'fk feiertag', label: 'Feiertag' }];
+export const FREE_LEGEND = [{ color: 'fk feiertag', label: 'Feiertag' }];
 function freeFinder(freeDays) {
   // Eigene freie Tage sehen aus wie normale Tage
   const list = (freeDays || []).filter((f) => f.kind !== 'eigen').sort((a, b) => FREE_ORDER[a.kind] - FREE_ORDER[b.kind]);

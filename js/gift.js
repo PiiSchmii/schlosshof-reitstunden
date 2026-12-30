@@ -49,31 +49,40 @@ function render() {
 }
 
 // ---------------------------------------------------------------- 1. Aussuchen
+const OWN = { kind: 'betrag', id: null, title: 'Eigener Betrag', info: 'Du bestimmst, wie viel du schenkst' };
+let ownAmount = ''; let occasion = '';
 function chooser() {
-  if (!page.offers.length) return h('article', { class: 'card' }, h('h2', null, `Ein Geschenk für ${page.name}`), h('p', null, 'Gerade gibt es keine Gutscheine. Bitte frag Kim direkt.'));
+
   const err = h('p', { class: 'error hidden', role: 'alert' });
   const name = h('input', { autocomplete: 'name', maxlength: 40, value: giver, placeholder: 'z. B. Oma Helga', oninput: () => { giver = name.value; } });
+  const own = h('input', { inputmode: 'decimal', autocomplete: 'off', maxlength: 8, value: ownAmount, placeholder: 'z. B. 30', oninput: () => { ownAmount = own.value; } });
+  const why = h('input', { autocomplete: 'off', maxlength: 40, value: occasion, placeholder: 'z. B. Zu Ostern', oninput: () => { occasion = why.value; } });
+  const ownBox = field('Wie viel Euro möchtest du schenken?', own, `Von 5 bis 500 €. Der Betrag wird beim Buchen von allein abgezogen. Kostet die Reitstunde mehr, zahlt ${page.name} nur noch den Rest.`);
+  const amountOf = () => { const t = ownAmount.replace(/[€\s]/g, '').replace(',', '.'); const n = /^\d+(\.\d{1,2})?$/.test(t) ? Number(t) : NaN; return n >= 5 && n <= 500 ? n : null; };
   const give = (method) => async (e) => {
     const btns = [...e.currentTarget.parentNode.querySelectorAll('button')];
     err.classList.add('hidden');
     const fail = (t) => { err.textContent = t; err.classList.remove('hidden'); };
     if (!picked) { fail('Bitte such zuerst ein Geschenk aus.'); return; }
+    const price = picked.kind === 'betrag' ? amountOf() : picked.price;
+    if (price === null) { fail('Bitte trag einen Betrag von 5 bis 500 Euro ein.'); own.focus(); return; }
     if (giver.trim().length < 2) { fail('Bitte trag deinen Namen ein.'); name.focus(); return; }
     btns.forEach((b) => { b.disabled = true; });
     try {
-      const id = await rpc('gift_give', { p_link: link, p_kind: picked.kind, p_item: picked.id, p_giver: giver, p_method: method, p_amount: picked.price });
+      const id = await rpc('gift_give', { p_link: link, p_kind: picked.kind, p_item: picked.id, p_giver: giver, p_method: method, p_amount: price, p_occasion: occasion.trim() || null });
       remember(id); await load(); window.scrollTo(0, 0);
     } catch (ex) { fail(ex.message); btns.forEach((b) => { b.disabled = false; }); if (ex.code === 'BETRAG_GEAENDERT') { picked = null; load(); } }
   };
   const list = h('div', { class: 'stack', role: 'group', 'aria-label': 'Geschenk aussuchen' });
-  const draw = () => clear(list, page.offers.map((o) => h('button', { class: 'choice gift-choice', type: 'button', 'aria-pressed': String(picked?.id === o.id), onclick: () => { picked = o; draw(); } },
-    h('span', null, o.title, o.info ? h('span', { class: 'sub' }, o.info) : null), h('span', { class: 'price' }, fmt.euro(o.price)))));
+  const draw = () => clear(list, [...page.offers, OWN].map((o) => h('button', { class: 'choice gift-choice', type: 'button', 'aria-pressed': String(!!picked && picked.id === o.id), onclick: () => { picked = o; draw(); if (o === OWN) own.focus(); } },
+    h('span', null, o.title, o.info ? h('span', { class: 'sub' }, o.info) : null), o.price ? h('span', { class: 'price' }, fmt.euro(o.price)) : null)), picked === OWN ? ownBox : null);
   draw();
   return h('article', { class: 'card' },
     h('h2', null, `Schenke ${page.name} eine Reitstunde`),
     h('p', null, 'Du brauchst keine App und keine Anmeldung.'),
     h('h3', null, 'Was möchtest du schenken?'), list,
-    field('Dein Name', name, 'Der Name steht auf dem Gutschein.'), err,
+    field('Dein Name', name, 'Der Name steht auf dem Gutschein.'),
+    field('Anlass (freiwillig)', why, 'Steht auch auf dem Gutschein.'), err,
     h('div', { class: 'stack' },
       page.paypal ? h('button', { class: 'primary block', type: 'button', onclick: give('paypal') }, 'Mit PayPal bezahlen') : null,
       h('button', { class: page.paypal ? 'block' : 'primary block', type: 'button', onclick: give('bar') }, page.paypal ? 'Bar bei Kim bezahlen' : 'Gutschein bestellen und bar bei Kim bezahlen')),
@@ -98,7 +107,7 @@ function renderWaiting(g) {
     what(g),
     pp ? [paypalLink(g), h('p', null, 'Der Betrag steht schon drin. Schreib bei PayPal als Nachricht am besten ', h('strong', null, `„Gutschein ${page.name}“`), ' dazu.')]
       : h('p', { class: 'bring' }, 'Bitte bezahl ', h('strong', null, fmt.euro(g.amount)), ' in bar bei Kim am Schlosshof. Du kannst das Geld auch jemandem mitgeben.'),
-    h('p', { class: 'result' }, h('strong', null, 'So geht es weiter: '), 'Sobald Kim das Geld hat, wird die Reitstunde gutgeschrieben. Öffne dann diesen Link noch einmal, hier liegt dein Gutschein zum Ausdrucken.'),
+    h('p', { class: 'result' }, h('strong', null, 'So geht es weiter: '), 'Sobald Kim das Geld hat, wird dein Geschenk gutgeschrieben. Öffne dann diesen Link noch einmal, hier liegt dein Gutschein zum Ausdrucken.'),
     reload(), changeButton()));
 }
 
@@ -111,9 +120,9 @@ function renderMissing(g) {
 // ---------------------------------------------------------------- 3. Gutschein
 function renderVoucher(g) {
   frame(
-    giftSheet({ name: page.name, title: g.title, giver: g.giver, paid: new Date(g.paid_at).toLocaleDateString('de-DE', { timeZone: 'Europe/Berlin' }) }),
+    giftSheet({ name: page.name, title: g.title, giver: g.giver, occasion: g.occasion, paid: g.paid_at }),
     h('div', { class: 'stack no-print' },
-      h('p', { class: 'result' }, h('strong', null, 'Vielen Dank!'), ` Das Geschenk ist schon bei ${page.name} gutgeschrieben. Der Gutschein ist nur zum Überreichen, er muss nicht eingelöst werden.`),
+      h('p', { class: 'result' }, h('strong', null, 'Vielen Dank!'), ` Das Geschenk ist schon bei ${page.name} gutgeschrieben${g.lessons ? '' : ' und wird beim Buchen von allein abgezogen'}. Der Gutschein ist nur zum Überreichen, er muss nicht vorgezeigt werden.`),
       h('button', { class: 'primary block', type: 'button', onclick: () => window.print() }, 'Gutschein ausdrucken'),
       h('p', { class: 'small' }, 'Kein Drucker? Mach einfach ein Bildschirmfoto und schick es weiter.'),
       page.open ? h('button', { class: 'block', type: 'button', onclick: () => { remember(null); load(); window.scrollTo(0, 0); } }, 'Noch etwas schenken') : null));

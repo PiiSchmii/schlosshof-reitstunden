@@ -196,7 +196,8 @@ const gifts = () => state.cust.gifts || [];
 function giftCard(g) {
   const yes = (method) => async (e) => {
     const res = await act(e.currentTarget, () => rpc('owner_gift_answer', { p_token: token, p_id: g.id, p_ok: true, p_method: method }), 'Bezahlt. Das Geschenk ist gutgeschrieben.');
-    if (res?.applied) toast(res.applied === 1 ? 'Bezahlt. Ein schon gebuchter Termin ist damit bezahlt.' : `Bezahlt. ${res.applied} schon gebuchte Termine sind damit bezahlt.`);
+    if (res?.applied && res.left !== undefined) toast(`Bezahlt. Der Betrag ist schon von ${res.applied === 1 ? 'einem gebuchten Termin' : `${res.applied} gebuchten Terminen`} abgezogen.`);
+    else if (res?.applied) toast(res.applied === 1 ? 'Bezahlt. Ein schon gebuchter Termin ist damit bezahlt.' : `Bezahlt. ${res.applied} schon gebuchte Termine sind damit bezahlt.`);
   };
   const no = async (e) => {
     const btn = e.currentTarget;
@@ -206,7 +207,7 @@ function giftCard(g) {
   const btn = (m, label) => h('button', { class: g.method === m ? 'primary' : '', type: 'button', onclick: yes(m) }, label);
   return h('article', { class: 'card compact' },
     h('div', { class: 'spread' }, h('strong', null, `${g.giver} schenkt ${g.rider}`), h('strong', { class: 'price' }, fmt.euro(g.amount))),
-    h('p', null, g.title), h('p', { class: 'small' }, `Kunde: ${g.name} · ${fmt.when(g.at)}`),
+    h('p', null, `${g.title}${g.occasion ? ` · ${g.occasion}` : ''}`), h('p', { class: 'small' }, `Kunde: ${g.name} · ${fmt.when(g.at)}`),
     h('p', null, g.method === 'paypal' ? 'Will mit PayPal bezahlen. Ist das Geld da?' : 'Will bar bezahlen. Hast du das Geld bekommen?'),
     h('div', { class: 'two-buttons' }, g.method === 'paypal' ? [btn('paypal', 'Ja, PayPal'), btn('bar', 'Ja, bar')] : [btn('bar', 'Ja, bar'), btn('paypal', 'Ja, PayPal')]),
     h('button', { class: 'small ghost', type: 'button', onclick: no }, 'Nein, ablehnen'));
@@ -220,10 +221,10 @@ const attendanceSlots = () => {
 };
 function settleRow(id, name, family, att) {
   const m = moneyOf(id); const rep = reportOf(id);
-  return { id, name, family, att: att && att !== 'offen' ? att : 'war_da', card: m?.card, price: Number(m?.price || 0), rep,
+  return { id, name, family, att: att && att !== 'offen' ? att : 'war_da', card: m?.card, price: Number(m?.price || 0), gift: Number(m?.gift || 0), rep,
     pays: !!m && !m.card && !m.paid && !m.no_charge && !rep && Number(m.price) > 0, paid: !!m?.paid, method: null };
 }
-const settleBadge = (r) => (r.card ? h('span', { class: 'pill info' }, r.card) : r.rep ? h('span', { class: 'pill asked' }, 'PayPal gemeldet') : r.paid ? h('span', { class: 'pill free' }, 'Schon bezahlt') : r.pays ? h('span', { class: 'pill' }, fmt.euro(r.price)) : null);
+const settleBadge = (r) => (r.card ? h('span', { class: 'pill info' }, r.card) : r.rep ? h('span', { class: 'pill asked' }, 'PayPal gemeldet') : r.paid ? h('span', { class: 'pill free' }, 'Schon bezahlt') : r.pays ? h('span', { class: 'pill' }, `${fmt.euro(r.price)}${r.gift ? `, dazu ${fmt.euro(r.gift)} Gutschein` : ''}`) : r.gift ? h('span', { class: 'pill free' }, 'Mit Gutschein bezahlt') : null);
 const settle = (slotId, rows) => rpc('owner_settle_slot', { p_token: token, p_slot: slotId, p_rows: rows.map((r) => ({ booking: r.id, att: r.att, method: r.pays ? r.method : null })) });
 const settledText = (r) => (Number(r.sum) > 0 ? `Gespeichert, ${fmt.euro(r.sum)} bezahlt.` : 'Gespeichert.');
 
@@ -497,9 +498,46 @@ function casePill(bookingId) {
   }[c.outcome] || null;
 }
 
+// Tausch: jemand aus der Kundenliste übernimmt die Stunde. x: Fall oder Buchung mit Termin
+function swapDialog(x, message = '') {
+  const waitingIds = state.pending.map((f) => f.id);
+  const inSlot = state.slots.find((s) => s.id === x.slot_id)?.bookings.filter((b) => b.status !== 'storniert').map((b) => b.rider_id) || [];
+  const who = x.orig_name || x.rider_name; const want = (x.sub_name || '').trim().toLowerCase();
+  const people = state.families.filter((f) => f.active && !waitingIds.includes(f.id)).flatMap((f) => f.riders.filter((r) => r.active && r.id !== x.rider_id && !inSlot.includes(r.id)).map((r) => ({ id: r.id, name: r.first_name, family: f.display_name, same: f.riders.some((y) => y.id === x.rider_id) })))
+    .sort((a, b) => a.name.localeCompare(b.name, 'de') || a.family.localeCompare(b.family, 'de'));
+  const words = want.split(/[^\p{L}-]+/u).filter(Boolean);
+  const match = x.sub_rider ? people.filter((p) => p.id === x.sub_rider) : want ? people.filter((p) => words.includes(p.name.toLowerCase())) : [];
+  const sel = h('select', null, h('option', { value: '' }, 'Bitte auswählen'), people.map((p) => h('option', { value: p.id, selected: match.length === 1 && match[0].id === p.id }, `${p.name} (${p.family})`)));
+  const info = h('p', { class: 'small' });
+  const tell = () => { info.textContent = people.find((p) => p.id === sel.value)?.same ? 'Gleiches Konto: Nur der Name wird getauscht, bezahlt wird wie bisher.' : `${who} wird ausgetragen und muss nichts bezahlen. Die neue Person wird eingetragen und bezahlt die Stunde. Beide sehen das gleich in ihrer App.`; };
+  sel.addEventListener('change', tell); tell();
+  const msg = h('textarea', { maxlength: 300, rows: 2 }); msg.value = message;
+  const hint = !want ? null : match.length === 1 ? `${who} hat ${x.sub_name} vorgeschlagen. Bitte schau, ob das die richtige Person ist.`
+    : match.length ? `${who} hat ${x.sub_name} vorgeschlagen. Den Namen gibt es ${match.length} Mal, bitte wähl die richtige Person.` : `${who} hat ${x.sub_name} vorgeschlagen. Diesen Namen gibt es in deiner Kundenliste nicht.`;
+  openDialog({
+    title: `Wer reitet statt ${who}?`,
+    body: h('div', { class: 'form-grid' }, h('p', null, `${x.type_label} · ${fmt.when(x.starts_at)}`), hint ? h('p', { class: 'result' }, hint) : null,
+      field('Person aus deiner Kundenliste', sel), field(`Nachricht an ${who} (freiwillig)`, msg),
+      info),
+    actions: [
+      { label: 'Tauschen', class: 'primary block', onClick: async () => {
+        if (!sel.value) throw new Error('Bitte eine Person auswählen.');
+        const r = await rpc('owner_swap_booking', { p_token: token, p_booking: x.booking_id, p_rider: sel.value, p_message: msg.value || null });
+        toast(`${r.name} ist eingetragen, ${who} ist ausgetragen.`); load();
+      } },
+      want && !match.length ? { label: `${x.sub_name} hat kein Konto, darf aber reiten`, class: 'block', onClick: async () => {
+        if (!(await confirmDialog(`${x.sub_name} darf reiten?`, `Die Stunde bleibt beim Konto von ${who} und wird auch von dort bezahlt.`, 'Ja, darf reiten'))) return false;
+        await rpc('owner_cancel_answer', { p_token: token, p_booking: x.booking_id, p_action: 'ersatz', p_message: msg.value || null });
+        toast(`${x.sub_name} ist als Ersatz bestätigt.`); load(); return true;
+      } } : null,
+      { label: 'Abbrechen', class: 'ghost block' },
+    ].filter(Boolean),
+  });
+}
+
 function caseCard(c) {
   const lastMsg = last(c.messages);
-  const state1 = !c.rejected ? 'möchte kurzfristig stornieren'
+  const state1 = !c.rejected ? (c.sub_name ? `möchte kurzfristig stornieren. ${c.sub_name} kann übernehmen` : 'möchte kurzfristig stornieren')
     : c.turn === 'kunde' ? (isOver(c) ? 'Es kam keine Antwort mehr, die Stunde ist vorbei.' : 'Du hast geantwortet.')
       : c.sub_name ? `schlägt vor: ${c.sub_name} reitet` : lastMsg?.kind === 'keine' ? 'hat keine Alternative gefunden' : 'hat dir geschrieben';
   return h('article', { class: 'card' },
@@ -509,10 +547,11 @@ function caseCard(c) {
     lastMsg?.body ? h('div', { class: lastMsg.by === 'owner' ? 'bubble me' : 'bubble' }, h('p', { class: 'pre' }, lastMsg.body)) : null,
     h('div', { class: 'row' },
       !c.rejected ? [
-        h('button', { class: 'primary', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_cancel_answer', { p_token: token, p_booking: c.booking_id, p_action: 'stornieren' }), 'Stornierung bestätigt.') }, 'Stornierung bestätigen'),
+        h('button', { class: c.sub_name ? 'primary' : '', type: 'button', onclick: () => swapDialog(c) }, c.sub_name ? `${c.sub_name} eintragen` : 'Jemand anderen eintragen'),
+        h('button', { class: c.sub_name ? '' : 'primary', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_cancel_answer', { p_token: token, p_booking: c.booking_id, p_action: 'stornieren' }), 'Stornierung bestätigt.') }, 'Stornierung bestätigen'),
         h('button', { type: 'button', onclick: () => caseDialog(c) }, 'Ablehnen …'),
       ] : [
-        c.sub_name && c.turn === 'owner' ? h('button', { class: 'primary', type: 'button', onclick: (e) => act(e.currentTarget, () => rpc('owner_cancel_answer', { p_token: token, p_booking: c.booking_id, p_action: 'ersatz' }), `${c.sub_name} ist als Ersatz bestätigt.`) }, `${c.sub_name} darf reiten`) : null,
+        h('button', { class: c.sub_name ? 'primary' : '', type: 'button', onclick: () => swapDialog(c) }, c.sub_name ? `${c.sub_name} eintragen` : 'Jemand anderen eintragen'),
         h('button', { type: 'button', onclick: () => caseDialog(c) }, 'Antworten / entscheiden'),
       ]));
 }
@@ -564,7 +603,7 @@ async function caseDialog(c) {
       field('Nachricht an den Kunden (freiwillig)', msg),
       h('label', { class: 'check' }, remember, 'Diesen Text als Vorschlag merken')),
     actions: c.rejected ? [
-      c.sub_name ? send(`${c.sub_name} darf reiten`, 'primary', 'ersatz', 'Ersatz bestätigt.') : null,
+      { label: c.sub_name ? `${c.sub_name} eintragen` : 'Jemand anderen eintragen', class: c.sub_name ? 'primary block' : 'block', onClick: () => { setTimeout(() => swapDialog(c, msg.value), 0); } },
       c.sub_name ? send(`${c.sub_name} passt nicht`, '', 'ablehnen', 'Abgelehnt – der Kunde kann noch einmal antworten.') : null,
       send('Nur Nachricht schicken', '', 'text', 'Nachricht geschickt.'),
       send('Stunde muss bezahlt werden', 'danger', 'bezahlen', 'Der Kunde sieht jetzt, dass er bezahlen muss.'),
@@ -895,7 +934,8 @@ function bookingRow(s, b, started) {
           act(e.currentTarget, () => rpc('owner_cancel_booking', { p_token: token, p_booking: b.id }), 'Buchung storniert.');
         }
       },
-    }, 'Stornieren'));
+    }, 'Stornieren'),
+    h('button', { class: 'small', type: 'button', onclick: () => swapDialog({ sub_name: null, ...caseOf(b.id), booking_id: b.id, slot_id: s.id, rider_id: b.rider_id, rider_name: b.rider_name, orig_name: b.rider_name, type_label: s.type_label, starts_at: s.starts_at }) }, 'Jemand anderen eintragen'));
   }
   return h('div', { class: 'person' },
     h('div', { class: 'spread' },
