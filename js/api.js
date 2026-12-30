@@ -68,12 +68,6 @@ const MESSAGES = {
   BETRAG_GEAENDERT: 'Der Betrag hat sich gerade geändert. Bitte schließe das Fenster und lade die Seite neu.',
   PERSON_SCHON_DA: 'Diese Person ist schon in deinem Konto.',
   ZU_VIELE_PERSONEN: 'Mehr Personen gehen in einem Konto nicht. Bitte sag Kim Bescheid.',
-  FASSUNG_NEU: 'Es gibt gerade eine neue Fassung. Bitte schließe das Fenster und lies den neuen Text.',
-  FASSUNG_AENDERN: 'Dieser Text wurde schon unterschrieben. Bitte gib der geänderten Fassung einen neuen Namen, z. B. „Version 2“.',
-  NAME_FEHLT: 'Bitte Vor- und Nachnamen eintragen.',
-  UNTERSCHRIFT_FEHLT: 'Bitte unterschreibe mit dem Finger im weißen Feld.',
-  SCHON_UNTERSCHRIEBEN: 'Das ist schon unterschrieben.',
-  TEXT_ZU_LANG: 'Der Text ist zu lang (höchstens 30.000 Zeichen).',
   AKTION_UNGUELTIG: 'Das hat nicht geklappt. Bitte lade die Seite neu.',
 };
 
@@ -87,7 +81,7 @@ export class ApiError extends Error {
 let onUnauthorized = () => {};
 export function setUnauthorizedHandler(fn) { onUnauthorized = fn; }
 
-export async function rpc(name, params = {}) {
+export async function rpc(name, params = {}, options = {}) {
   let res;
   try {
     res = await fetch(`${supabaseUrl}/rest/v1/rpc/${name}`, {
@@ -95,6 +89,7 @@ export async function rpc(name, params = {}) {
       headers: { apikey: supabaseKey, 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
       cache: 'no-store',
+      ...options,
     });
   } catch {
     throw new ApiError('OFFLINE');

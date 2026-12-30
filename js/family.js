@@ -5,9 +5,8 @@ import {
   toLocalInput, fromLocalInput, priceWithRewards, cancelThread, payBadge,
 } from './ui.js';
 import { pushControls, canOfferPush } from './push.js';
-import { calendarView, dayList, savedView, saveView, startOfDay, FREE_LEGEND } from './calendar.js';
+import { calendarView, dayList, savedView, saveView, startOfDay, mondayOf, addDays, FREE_LEGEND } from './calendar.js';
 import { saveToCalendar } from './ics.js';
-import { signDialog } from './sign.js';
 
 let root;
 let token = null;
@@ -253,7 +252,6 @@ function viewAccount() {
       h('button', { class: 'block', type: 'button', onclick: renameDialog }, 'Name ändern'),
       h('p', { class: 'small' }, 'Reitet jemand nicht mehr mit oder stimmt das Alter nicht? Dann sag bitte Kim Bescheid.')),
     moneyCard(),
-    docsCard(),
     h('article', { class: 'card', id: 'push-card' },
       h('h2', null, 'Mitteilungen aufs Handy'), familyPush()),
     h('article', { class: 'card' },
@@ -268,7 +266,7 @@ function viewAccount() {
 // ---------------------------------------------------------------- Nächste Reitstunde: was mitbringen?
 const nextLesson = () => state.account?.next || null;
 const dayText = (day) => fmt.short(`${day}T12:00:00`);
-// PayPal: Seite mit dem Betrag öffnen, danach meldet der Kunde die Zahlung und Kim bestätigt den Eingang.
+// PayPal: Der Tipp auf "PayPal öffnen" meldet die Zahlung gleich bei Kim. Kim bestätigt den Eingang.
 // Der PayPal-Name kommt aus Kims Einstellungen und ist in der Datenbank geprüft. An PayPal geht nur der Betrag.
 const reported = (id) => (state.account?.reported || []).includes(id);
 const openItems = () => (state.account?.open || []).filter((x) => !x.reported);
@@ -281,26 +279,36 @@ function paypalButton(items) {
   return h('button', { class: state.account?.paypal ? 'primary block' : 'small', type: 'button', onclick: () => paypalDialog(items, total) },
     state.account?.paypal ? `${fmt.euro(total)} mit PayPal bezahlen` : 'Schon mit PayPal bezahlt?');
 }
+const withdrawPaypal = (id) => rpc('family_withdraw_paypal', { p_token: token, p_id: id });
 function paypalDialog(items, total) {
   const name = state.account?.paypal;
-  openDialog({
-    title: 'Mit PayPal bezahlen',
-    body: h('div', { class: 'stack' },
-      h('p', { class: 'bring' }, 'Betrag: ', h('strong', null, fmt.euro(total))),
-      name ? [h('p', null, h('strong', null, '1. '), 'Öffne PayPal und bezahle dort. Der Betrag steht schon drin.'),
-        h('a', { class: 'btn-link', href: `https://paypal.me/${encodeURIComponent(name)}/${total.toFixed(2)}EUR`, target: '_blank', rel: 'noopener noreferrer' }, 'PayPal öffnen'),
-        h('p', null, h('strong', null, '2. '), 'Komm danach hierher zurück und tippe auf „Ich habe bezahlt“. Kim schaut dann nach, ob das Geld da ist.'),
-        h('p', { class: 'small' }, 'Bei PayPal gelten die Regeln von PayPal. Von uns bekommt PayPal nur den Betrag.')]
-        : h('p', null, 'Hast du Kim das Geld schon mit PayPal geschickt? Dann tippe auf „Ich habe bezahlt“. Kim schaut nach, ob es da ist.')),
-    actions: [
-      { label: 'Noch nicht', class: 'ghost' },
-      { label: 'Ich habe bezahlt', class: 'primary', onClick: async () => {
-        const ids = (k) => items.filter((x) => x.kind === k).map((x) => x.id);
-        await rpc('family_report_paypal', { p_token: token, p_bookings: ids('stunde'), p_cards: ids('karte'), p_total: total });
-        toast('Danke! Kim schaut nach, ob das Geld da ist.'); load();
-      } },
-    ],
-  });
+  const ids = (k) => items.filter((x) => x.kind === k).map((x) => x.id);
+  // keepalive: Die Meldung kommt auch an, wenn das Handy sofort zu PayPal wechselt
+  const report = () => rpc('family_report_paypal', { p_token: token, p_bookings: ids('stunde'), p_cards: ids('karte'), p_total: total }, { keepalive: true });
+  const amount = () => h('p', { class: 'bring' }, 'Betrag: ', h('strong', null, fmt.euro(total)));
+  if (!name) {
+    openDialog({
+      title: 'Mit PayPal bezahlt?',
+      body: h('div', { class: 'stack' }, amount(), h('p', null, 'Hast du Kim das Geld schon mit PayPal geschickt? Dann tippe auf „Ich habe bezahlt“. Kim schaut nach, ob es da ist.')),
+      actions: [{ label: 'Noch nicht', class: 'ghost' }, { label: 'Ich habe bezahlt', class: 'primary', onClick: async () => { await report(); toast('Danke! Kim schaut nach, ob das Geld da ist.'); load(); } }],
+    });
+    return;
+  }
+  let sent = null; let busy = false;
+  const info = h('div', { class: 'stack' });
+  const link = h('a', { class: 'btn-link', href: `https://paypal.me/${encodeURIComponent(name)}/${total.toFixed(2)}EUR`, target: '_blank', rel: 'noopener noreferrer', onclick: async () => {
+    if (sent || busy) return;
+    busy = true;
+    try { sent = await report(); link.textContent = 'PayPal noch einmal öffnen'; load(); } catch (e) { clear(info, h('p', { class: 'error' }, `Kim hat noch nicht Bescheid bekommen: ${e.message}`)); busy = false; return; }
+    busy = false;
+    clear(info, h('p', { class: 'result' }, h('strong', null, 'Kim weiß Bescheid.'), ' Sobald das Geld da ist, steht hier „bezahlt“.'),
+      h('button', { class: 'small', type: 'button', onclick: async (e) => {
+        const btn = e.currentTarget;
+        if (await run(btn, async () => { await withdrawPaypal(sent); return true; }, 'In Ordnung, der Betrag ist wieder offen.')) { btn.closest('dialog').close(); load(); }
+      } }, 'Ich habe doch nicht bezahlt'));
+  } }, 'PayPal öffnen');
+  clear(info, h('p', null, 'Der Betrag steht schon drin. Kim bekommt gleich Bescheid, was du bezahlst.'), h('p', { class: 'small' }, 'Bei PayPal gelten die Regeln von PayPal. Von uns bekommt PayPal nur den Betrag.'));
+  openDialog({ title: 'Mit PayPal bezahlen', body: h('div', { class: 'stack' }, amount(), link, info), actions: [{ label: 'Schließen', class: 'ghost' }] });
 }
 function bringBlock(n) {
   const total = Number(n.total);
@@ -362,29 +370,6 @@ function calendarButton(list) {
   } }, list.length > 1 ? `Alle ${list.length} in meinen Handy-Kalender` : 'In meinen Handy-Kalender');
 }
 
-// ---------------------------------------------------------------- Unterlagen unterschreiben
-const docList = () => {
-  const m = new Map();
-  (state.docs || []).forEach((d) => { if (!m.has(d.type)) m.set(d.type, { type: d.type, name: d.name, rows: [] }); m.get(d.type).rows.push(d); });
-  return [...m.values()].map((d) => ({ ...d, open: d.rows.filter((r) => !r.ok) }));
-};
-const signNow = (d) => signDialog({ token, doc: d, people: state.riders.filter((r) => d.open.some((x) => x.rider === r.id)).map((r) => ({ ...r })), onDone: load });
-function docsCard() {
-  const list = docList();
-  if (!list.length) return null;
-  return h('article', { class: 'card', id: 'docs-card' }, h('h2', null, 'Unterlagen'),
-    list.map((d) => h('div', { class: 'person' }, h('strong', null, d.name),
-      d.rows.map((r) => h('div', { class: 'spread small' }, h('span', null, riderName(r.rider)),
-        h('span', { class: `pay-badge ${r.ok ? 'yes' : 'no'}` }, r.ok ? `Unterschrieben am ${fmt.short(`${r.signed_on}T12:00:00`)}` : r.signed_on ? 'Bitte neu unterschreiben' : 'Fehlt noch'))),
-      d.open.length ? h('button', { class: 'primary block', type: 'button', onclick: () => signNow(d) }, 'Lesen und unterschreiben') : null)));
-}
-function docsHint() {
-  const list = docList().filter((d) => d.open.length);
-  if (!list.length) return null;
-  return h('article', { class: 'card compact' }, h('strong', null, 'Bitte noch unterschreiben'),
-    h('p', { class: 'small' }, list.map((d) => d.name).join(', ')),
-    h('button', { class: 'primary small', type: 'button', onclick: () => { tab = 'konto'; render(); document.querySelector('#docs-card')?.scrollIntoView({ block: 'start' }); } }, 'Jetzt ansehen'));
-}
 
 // ---------------------------------------------------------------- Karte freigeschaltet: deutlich zeigen und gleich zum Buchen führen
 const READY_KEY = 'schlosshof.cardReady';
@@ -422,7 +407,8 @@ function moneyCard() {
   return h('article', { class: 'card', id: 'money-card' },
     h('h2', null, open ? 'Noch offene Beträge' : 'Deine Zahlungen'),
     missing.map((r) => h('p', { class: 'result pay-due' }, `Kim hat deine PayPal-Zahlung über ${fmt.euro(r.amount)} vom ${fmt.short(r.at)} noch nicht gefunden. Bitte schau noch einmal nach.`)),
-    checking.map((r) => h('p', { class: 'result' }, h('strong', null, `${fmt.euro(r.amount)} mit PayPal gemeldet.`), ' Kim schaut nach, ob das Geld da ist.')),
+    checking.map((r) => h('p', { class: 'result' }, h('strong', null, `${fmt.euro(r.amount)} mit PayPal gemeldet.`), ' Kim schaut nach, ob das Geld da ist.', h('br'),
+      h('button', { class: 'small ghost', type: 'button', onclick: async (e) => { if (await run(e.currentTarget, async () => { await withdrawPaypal(r.id); return true; }, 'In Ordnung, der Betrag ist wieder offen.')) load(); } }, 'Ich habe doch nicht bezahlt'))),
     open || !checking.length ? h('p', { class: open ? 'result pay-due' : 'result' }, h('strong', null, open ? `Bitte bezahle noch: ${fmt.euro(open)}` : 'Alles bezahlt. Danke!')) : null,
     paypalButton(items),
     items.map((x) => line(`${x.rider}: ${x.title}`, fmt.euro(x.amount), x.kind === 'karte' ? 'Karte' : `${fmt.when(x.at)}${PAY_WHY[x.reason] ? ` · ${PAY_WHY[x.reason]}` : ''}`)),
@@ -759,19 +745,22 @@ function calItems() {
   return items.concat([...extra.values()], wishItems());
 }
 
-// Die nächsten freien Plätze auf einen Blick, ein Tipp führt zum Tag im Kalender
-let moreFree = false;
-function nextFree() {
-  const list = (state.slots || []).filter((s) => s.free > 0 && s.bookable && state.riders.some((r) => !(s.my_rider_ids || []).includes(r.id) && allowed(s, r.id)))
+// Unter dem Kalender zum Ausklappen: die übrigen freien Termine in der Woche des gewählten Tages
+let weekOpen = false;
+function weekFree() {
+  if (cal.view === 'jahr') return null;
+  const from = mondayOf(cal.selected); const to = addDays(from, 7);
+  const list = (state.slots || []).filter((s) => { const d = new Date(s.starts_at); return d >= from && d < to && startOfDay(d).getTime() !== cal.selected.getTime(); })
+    .filter((s) => s.free > 0 && s.bookable && state.riders.some((r) => !(s.my_rider_ids || []).includes(r.id) && allowed(s, r.id)))
     .sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
   if (!list.length) return null;
-  return h('section', { class: 'card compact next-free' }, h('h3', null, 'Nächste freie Termine'),
-    list.slice(0, moreFree ? 10 : 3).map((s) => h('button', { class: 'line', type: 'button', onclick: () => {
+  return h('details', { class: 'card compact next-free', open: weekOpen, ontoggle: (e) => { weekOpen = e.currentTarget.open; } },
+    h('summary', null, `${list.length === 1 ? '1 weiterer freier Termin' : `${list.length} weitere freie Termine`} in dieser Woche`),
+    list.map((s) => h('button', { class: 'line', type: 'button', onclick: () => {
       cal.cursor = startOfDay(new Date(s.starts_at)); cal.selected = cal.cursor; if (cal.view === 'jahr') cal.view = 'monat';
       render(); document.querySelector('.cal-detail')?.scrollIntoView({ block: 'start' });
     } }, h('span', { class: 'spread' }, h('span', null, h('strong', null, `${fmt.short(s.starts_at)}, ${fmt.time(s.starts_at)} Uhr`), h('br'), h('span', { class: 'small' }, s.type_label)),
-      h('span', { class: 'pill free' }, `${s.free} frei`)))),
-    list.length > 3 ? h('button', { class: 'small ghost', type: 'button', onclick: () => { moreFree = !moreFree; render(); } }, moreFree ? 'Weniger zeigen' : 'Mehr zeigen') : null);
+      h('span', { class: 'pill free' }, `${s.free} frei`)))));
 }
 
 function calDetail(it) {
@@ -783,6 +772,11 @@ function calDetail(it) {
   }
   const mineBookings = (state.bookings || []).filter((b) => b.slot_id === it.id && b.status !== 'storniert');
   if (it.kind === 'own') return mineBookings.map(bookingCard);
+  // Ausgebucht oder geschlossen: nur eine schmale Zeile, damit die freien Termine auffallen
+  if (!(it.ref.free > 0 && it.ref.bookable)) {
+    return mineBookings.length ? mineBookings.map(bookingCard)
+      : h('div', { class: 'slot-mini' }, h('span', null, it.ref.type_label), h('span', null, it.ref.free > 0 ? 'Buchung geschlossen' : 'Ausgebucht'));
+  }
   return [slotCard(it.ref), mineBookings.map(bookingCard)];
 }
 
@@ -790,7 +784,7 @@ function viewSlots() {
   const head = h('div', { class: 'section-head' }, h('h1', null, 'Termine'));
   if (!state.riders.length) return [head, empty('In deinem Konto ist noch niemand zum Reiten eingetragen. Bitte sag Kim Bescheid.')];
   const items = calItems();
-  return [head, readyCards(), nextCard(), docsHint(), roundBanners(), pushHint(), nextFree(),
+  return [head, readyCards(), nextCard(), roundBanners(), pushHint(),
     items.length ? null : h('p', { class: 'muted' }, 'Gerade sind keine Termine eingestellt. Schau bald wieder vorbei!'),
     calendarView({
       freeDays: state.free_days,
@@ -799,7 +793,7 @@ function viewSlots() {
         ...(items.some((i) => i.color === 'off') ? [{ color: 'off', label: 'abgelehnt' }] : []), ...FREE_LEGEND],
       onChange: (next) => { Object.assign(cal, next); saveView(CAL_KEY, cal.view); render(); },
       dayDetail: (date, list) => dayList(list, calDetail),
-    })];
+    }), weekFree()];
 }
 
 function slotCard(s) {

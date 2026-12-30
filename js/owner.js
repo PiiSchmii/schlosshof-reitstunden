@@ -7,7 +7,7 @@ import {
 import { pushControls } from './push.js';
 import { calendarView, dayList, rangeOf, savedView, saveView, startOfDay, isoDay } from './calendar.js';
 import {
-  initCustomers, loadCustomers, viewCustomers, closeCustomer, lessonDialog, moneyPill, payFields, methodText, refundDialog,
+  initCustomers, loadCustomers, viewCustomers, openCustomer, closeCustomer, lessonDialog, moneyPill, payFields, methodText, refundDialog,
   peopleMissingDocs, showMissingDocs, reviewDocs, reviewCard, announceDocs, docSettings, cashSettings,
 } from './customers.js';
 
@@ -36,7 +36,8 @@ const familyLink = () => new URL('../', import.meta.url).href;
 
 export function startOwner(el) {
   root = el;
-  initCustomers({ token: () => token, state: () => state, load: () => load(), render: () => render(), cardBlock, peopleBlock, sellCard: (f) => ownerCreateCardDialog(f) });
+  initCustomers({ token: () => token, state: () => state, load: () => load(), render: () => render(), cardBlock, peopleBlock, sellCard: (f) => ownerCreateCardDialog(f),
+    reportCards: (id) => reports().filter((r) => r.family === id).map(reportCard), showCustomer });
   setUnauthorizedHandler(() => { session.clear('owner'); token = null; state = null; renderLogin('Bitte melde dich neu an.'); });
   const s = session.get('owner');
   if (s && s.token) { token = s.token; load(); } else renderLogin();
@@ -169,6 +170,7 @@ function payTaskCard(c) {
 
 // ---------------------------------------------------------------- PayPal: Kunde hat eine Zahlung gemeldet
 const reports = () => state.cust.reports || [];
+function showCustomer(id) { tab = 'familien'; openCustomer(id); }
 const reportOf = (bookingId) => reports().find((r) => r.items.some((x) => x.id === bookingId));
 function reportCard(r) {
   const answer = (ok) => async (e) => {
@@ -180,12 +182,13 @@ function reportCard(r) {
       Number(res.rest) > 0 ? h('p', null, `${fmt.euro(res.rest)} gehören zu etwas, das es nicht mehr gibt. Bitte klär das mit ${r.name}.`) : null), actions: [{ label: 'Alles klar', class: 'primary' }] });
   };
   return h('article', { class: 'card compact' },
-    h('div', { class: 'spread' }, h('strong', null, r.name), h('strong', { class: 'price' }, fmt.euro(r.amount))),
+    h('div', { class: 'spread' }, h('strong', null, `${r.name}: per PayPal bezahlt`), h('strong', { class: 'price' }, fmt.euro(r.amount))),
     h('p', { class: 'small' }, `Gemeldet: ${fmt.when(r.at)}`),
-    h('ul', { class: 'plain small' }, r.items.map((x) => h('li', null, `${x.rider}: ${x.title}${x.kind === 'stunde' ? `, ${fmt.when(x.at)}` : ''} · ${fmt.euro(x.amount)}`))),
+    h('div', null, r.items.map((x) => h('button', { class: 'line', type: 'button', onclick: () => showCustomer(r.family) }, h('span', { class: 'spread' },
+      h('span', null, h('strong', null, `${x.rider}: ${x.title}`), h('br'), h('span', { class: 'small' }, x.kind === 'stunde' ? fmt.when(x.at) : 'Karte')), h('span', { class: 'price' }, fmt.euro(x.amount)))))),
     h('p', null, 'Ist das Geld bei PayPal angekommen?'),
-    h('div', { class: 'row' }, h('button', { class: 'primary small', type: 'button', onclick: answer(true) }, 'Ja, ist da'),
-      h('button', { class: 'small', type: 'button', onclick: answer(false) }, 'Nein, nichts da')));
+    h('div', { class: 'two-buttons' }, h('button', { class: 'primary', type: 'button', onclick: answer(true) }, 'Ja'),
+      h('button', { type: 'button', onclick: answer(false) }, 'Nein')));
 }
 
 // ---------------------------------------------------------------- Ganze Reitstunde auf einmal: wer war da, wer hat bezahlt?
@@ -783,7 +786,7 @@ function viewCalendar() {
       dayDetail: (date, list) => [
         dayList(list, (it) => (it.wish ? wishCard(it.wish) : ownerSlotCard(it.ref))),
         h('button', { class: 'block', type: 'button', onclick: () => newLessonDialog(date) },
-          `+ Reitstunden ab ${date.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' })} anlegen`),
+          `+ Reitstunde am ${date.toLocaleDateString('de-DE', { weekday: 'short', day: 'numeric', month: 'short' })} anlegen`),
         h('button', { class: 'block ghost', type: 'button', onclick: () => freeDayDialog(null, date) }, 'Tag oder Zeitraum als frei eintragen'),
       ],
     }),
@@ -911,50 +914,63 @@ function typeSelect(selected, onlyActive = true) {
     .map((t) => h('option', { value: t.id, selected: t.id === selected }, t.label)));
 }
 const typeById = (id) => state.lesson_types.find((t) => t.id === id);
+// Preis steht immer schon drin. Unverändert = Standardpreis (null), dann gilt er auch nach einer Preisänderung.
+const defaultPrice = (t) => (t?.default_price_euro == null ? '' : String(Number(t.default_price_euro)));
+const priceValue = (inp, typeId) => (inp.value === '' || Number(inp.value) === Number(typeById(typeId)?.default_price_euro) ? null : Number(inp.value));
 
-function slotDialog(s, onDate) {
-  const type = typeSelect(s ? s.lesson_type_id : state.lesson_types.find((t) => t.active)?.id);
+function slotDialog(s, onDate, typeId) {
+  const type = typeSelect(s ? s.lesson_type_id : ((typeId && typeById(typeId)) || state.lesson_types.find((t) => t.active))?.id);
   const defStart = onDate ? new Date(onDate) : new Date();
   if (!onDate) defStart.setDate(defStart.getDate() + 1);
-  defStart.setHours(10, 0, 0, 0);
-  const start = h('input', { type: 'datetime-local', step: 900, value: toLocalInput(s ? s.starts_at : defStart) });
-  const endIn = h('input', { type: 'datetime-local', step: 900 });
+  const first = toLocalInput(s ? s.starts_at : defStart);
+  // Das Datum kommt vom angetippten Tag. Ein Tipp darauf klappt den Kalender aus.
+  const day = h('input', { type: 'date', value: first.slice(0, 10), onclick: (e) => { try { e.currentTarget.showPicker(); } catch { /* öffnet sich von selbst */ } } });
+  const dayName = h('span', { class: 'hint' });
+  const showDay = () => { dayName.textContent = day.value ? `${parseDay(day.value).toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}. Zum Ändern antippen.` : ''; };
+  day.addEventListener('change', showDay); showDay();
+  const start = h('input', { type: 'time', step: 900, value: s ? first.slice(11, 16) : '10:00' });
+  const endIn = h('input', { type: 'time', step: 900 });
+  const setEnd = () => { const t = typeById(type.value); if (t && start.value) endIn.value = toTime(Math.min(toMin(start.value) + t.default_duration_min, 1439)); };
   const cap = h('input', { type: 'number', min: 1, max: 50, inputmode: 'numeric' });
   const price = h('input', { type: 'number', min: 0, step: '0.5', inputmode: 'decimal' });
   const note = h('input', { maxlength: 200, value: s?.note || '' });
   const applyType = () => {
     const t = typeById(type.value); if (!t) return;
-    if (start.value) endIn.value = toLocalInput(new Date(new Date(start.value).getTime() + t.default_duration_min * 60e3));
+    setEnd();
     if (!s) cap.value = t.default_capacity;
-    price.placeholder = `Standard: ${fmt.euro(t.default_price_euro)}`;
+    price.value = defaultPrice(t);
   };
-  if (s) { endIn.value = toLocalInput(s.ends_at); cap.value = s.capacity; price.value = s.price_euro ?? ''; price.placeholder = `Standard: ${fmt.euro(typeById(s.lesson_type_id)?.default_price_euro)}`; }
+  if (s) { endIn.value = toLocalInput(s.ends_at).slice(11, 16); cap.value = s.capacity; price.value = s.price_euro != null ? String(Number(s.price_euro)) : defaultPrice(typeById(s.lesson_type_id)); }
   else applyType();
   type.addEventListener('change', applyType);
-  start.addEventListener('change', () => { const t = typeById(type.value); if (t) endIn.value = toLocalInput(new Date(new Date(start.value).getTime() + t.default_duration_min * 60e3)); });
+  start.addEventListener('change', setEnd);
 
   openDialog({
     title: s ? 'Termin bearbeiten' : 'Einmalige Reitstunde',
     body: h('div', { class: 'form-grid' },
+      h('label', null, 'Datum', day, dayName),
       field('Art der Stunde', type),
-      h('div', { class: 'two' }, field('Beginn', start), field('Ende', endIn)),
-      h('div', { class: 'two' }, field('Plätze', cap), field('Preis in € (leer = Standard)', price)),
+      h('div', { class: 'two keep' }, field('Beginn', start), field('Ende', endIn)),
+      h('div', { class: 'two keep' }, field('Plätze', cap), field('Preis in €', price)),
       field('Hinweis (optional)', note),
       s && s.series_id ? h('p', { class: 'small' }, 'Dieser Termin gehört zu einer Serie. Die Änderung gilt nur für diesen einen Termin.') : null),
     actions: [
+      ...(s ? [] : [backAction(onDate, typeId)]),
       { label: 'Abbrechen', class: 'ghost' },
       {
-        label: s ? 'Änderung speichern' : 'Termin anlegen', class: 'primary',
+        label: s ? 'Änderung speichern' : 'Anlegen', class: 'primary',
         onClick: async () => {
+          if (!day.value) throw new Error('Bitte das Datum angeben.');
           if (!start.value || !endIn.value) throw new Error('Bitte Beginn und Ende angeben.');
+          if (endIn.value <= start.value) throw new Error('Das Ende muss nach dem Beginn liegen.');
           await rpc('owner_save_slot', {
             p_token: token, p_id: s ? s.id : null, p_lesson_type: type.value,
-            p_starts_at: fromLocalInput(start.value), p_ends_at: fromLocalInput(endIn.value),
-            p_capacity: Number(cap.value), p_price_euro: price.value === '' ? null : Number(price.value),
+            p_starts_at: fromLocalInput(`${day.value}T${start.value}`), p_ends_at: fromLocalInput(`${day.value}T${endIn.value}`),
+            p_capacity: Number(cap.value), p_price_euro: priceValue(price, type.value),
             p_note: note.value || null,
           });
           toast(s ? 'Termin gespeichert.' : 'Termin angelegt – er ist sofort buchbar.');
-          ocal.cursor = startOfDay(new Date(start.value)); ocal.selected = ocal.cursor;
+          ocal.cursor = parseDay(day.value); ocal.selected = ocal.cursor;
           load();
         },
       },
@@ -964,21 +980,18 @@ function slotDialog(s, onDate) {
 
 // ---------------------------------------------------------------- Reitstunden anlegen: zuerst die Art wählen
 function newLessonDialog(date, typeId) {
-  const go = (label, fn) => ({ label, class: 'block', onClick: () => { setTimeout(fn, 0); } });
+  const go = (label, text, fn) => ({ label: h('span', null, label, h('span', { class: 'sub' }, text)), class: 'block choice', onClick: () => { setTimeout(fn, 0); } });
   openDialog({
     title: 'Was möchtest du anlegen?',
-    body: h('div', { class: 'stack small' },
-      h('p', null, h('strong', null, 'Einmalig: '), 'ein einzelner Termin.'),
-      h('p', null, h('strong', null, 'Regelmäßig: '), 'z. B. immer dienstags um 15 Uhr, für die nächsten Monate oder bis zu den Ferien.'),
-      h('p', null, h('strong', null, 'Zeitraum: '), 'z. B. ein Reitferienkurs vom 1. bis 5. August, jeden Tag von 9 bis 12 Uhr.')),
     actions: [
-      go('Einmalige Reitstunde', () => slotDialog(null, date)),
-      go('Regelmäßige Reitstunde', () => seriesDialog(typeId, date)),
-      go('Zeitraum / Reitferienkurs', () => courseDialog(typeId, date)),
+      go('Einmalige Reitstunde', 'Ein einzelner Termin', () => slotDialog(null, date, typeId)),
+      go('Regelmäßige Reitstunde', 'Z. B. immer dienstags', () => seriesDialog(typeId, date)),
+      go('Zeitraum', 'Z. B. Reitferienkurs vom 1. bis 5. August, jeden Tag von 9 bis 12 Uhr', () => courseDialog(typeId, date)),
       { label: 'Abbrechen', class: 'ghost block' },
     ],
   });
 }
+const backAction = (date, typeId) => ({ label: 'Zurück', class: 'to-left', onClick: () => { setTimeout(() => newLessonDialog(date, typeId), 0); } });
 
 // ---------- Ferien und Ende einer Serie
 const parseDay = (s) => new Date(`${s}T00:00:00`);
@@ -1257,7 +1270,7 @@ function courseDialog(typeId, onDate) {
   const t1 = h('input', { type: 'time', step: 900, value: '09:00' });
   const t2 = h('input', { type: 'time', step: 900, value: '12:00' });
   const cap = h('input', { type: 'number', min: 1, max: 50, inputmode: 'numeric', value: first?.default_capacity || 1 });
-  const price = h('input', { type: 'number', min: 0, step: '0.5', inputmode: 'decimal', placeholder: `Standard: ${fmt.euro(first?.default_price_euro)}` });
+  const price = h('input', { type: 'number', min: 0, step: '0.5', inputmode: 'decimal', value: defaultPrice(first) });
   const preview = h('p', { class: 'pay series-preview' });
   const days = weekdayPicker([1, 2, 3, 4, 5], () => sync());
   const current = () => ({ pattern: 'taeglich', weekdays: days.value(), start_date: from.value, end_date: to.value });
@@ -1267,7 +1280,7 @@ function courseDialog(typeId, onDate) {
     preview.textContent = d.length ? `${d.length} ${d.length === 1 ? 'Tag' : 'Tage'}: ${fmt.short(d[0])}${d.length > 1 ? ` bis ${fmt.short(d[d.length - 1])}` : ''}, jeweils ${t1.value} bis ${t2.value} Uhr` : 'In diesem Zeitraum liegt keiner der gewählten Wochentage.';
   }
   pick.addEventListener('change', () => { const f = hol.find((x) => x.id === pick.value); if (f) { from.value = f.from < today ? today : f.from; to.value = f.to; } sync(); });
-  type.addEventListener('change', () => { const t = typeById(type.value); if (t) { cap.value = t.default_capacity; price.placeholder = `Standard: ${fmt.euro(t.default_price_euro)}`; } });
+  type.addEventListener('change', () => { const t = typeById(type.value); if (t) { cap.value = t.default_capacity; price.value = defaultPrice(t); } });
   [from, to, t1, t2].forEach((el) => el.addEventListener('change', sync));
   sync();
   openDialog({
@@ -1281,6 +1294,7 @@ function courseDialog(typeId, onDate) {
       preview,
       h('p', { class: 'small' }, 'Kunden können den ganzen Kurs auf einmal oder einzelne Tage buchen.')),
     actions: [
+      backAction(onDate, typeId),
       { label: 'Abbrechen', class: 'ghost' },
       { label: 'Anlegen', class: 'primary', onClick: async () => {
         checkEnd(to.value, from.value);
@@ -1290,7 +1304,7 @@ function courseDialog(typeId, onDate) {
         if (!n) throw new Error('In diesem Zeitraum liegt keiner der gewählten Wochentage.');
         await rpc('owner_create_series', {
           p_token: token, p_lesson_type: type.value, p_weekday: 1, p_start_time: t1.value, p_duration_min: toMin(t2.value) - toMin(t1.value),
-          p_capacity: Number(cap.value), p_price_euro: price.value === '' ? null : Number(price.value),
+          p_capacity: Number(cap.value), p_price_euro: priceValue(price, type.value),
           p_start_date: from.value, p_end_date: to.value, p_pattern: 'taeglich', p_weekdays: days.value(), p_priority: false, p_skip_free: false,
         });
         ocal.cursor = parseDay(from.value); ocal.selected = ocal.cursor;
@@ -1324,7 +1338,7 @@ function seriesDialog(typeId, onDate) {
   };
   const rest = () => (starts().length ? (toMin(timeEnd.value) - toMin(time.value)) % Number(dur.value) : 0);
   const cap = h('input', { type: 'number', min: 1, max: 50, value: first?.default_capacity || 1 });
-  const price = h('input', { type: 'number', min: 0, step: '0.5', placeholder: `Standard: ${fmt.euro(first?.default_price_euro)}` });
+  const price = h('input', { type: 'number', min: 0, step: '0.5', inputmode: 'decimal', value: defaultPrice(first) });
   const from = h('input', { type: 'date', value: isoDay(base) });
   const end = endPicker(() => from.value || isoDay(new Date()), { open: true, onChange: () => sync() });
   const preview = h('p', { class: 'pay series-preview' });
@@ -1360,7 +1374,7 @@ function seriesDialog(typeId, onDate) {
   from.addEventListener('change', () => end.refresh());
   time.addEventListener('change', () => { if (time.value && (!timeEnd.value || toMin(timeEnd.value) < toMin(time.value) + Number(dur.value))) timeEnd.value = toTime(Math.min(toMin(time.value) + Number(dur.value), 1439)); });
   [every, monthDay, time, timeEnd, dur, skip, from, ...weekBoxes].forEach((el) => el.addEventListener('change', sync));
-  type.addEventListener('change', () => { const t = typeById(type.value); if (t) { dur.value = t.default_duration_min; timeEnd.value = toTime(Math.min(toMin(time.value || '15:00') + t.default_duration_min, 1439)); sync(); cap.value = t.default_capacity; price.placeholder = `Standard: ${fmt.euro(t.default_price_euro)}`; } });
+  type.addEventListener('change', () => { const t = typeById(type.value); if (t) { dur.value = t.default_duration_min; timeEnd.value = toTime(Math.min(toMin(time.value || '15:00') + t.default_duration_min, 1439)); sync(); cap.value = t.default_capacity; price.value = defaultPrice(t); } });
   sync();
 
   openDialog({
@@ -1371,12 +1385,13 @@ function seriesDialog(typeId, onDate) {
       fWeekday, fEvery, weekList, fMonthDay,
       h('div', { class: 'two' }, field('Von', time), field('Bis', timeEnd)),
       field('Dauer einer Stunde (Min.)', dur, 'Von 15 bis 17 Uhr mit 60 Minuten ergibt zwei Gruppen, mit 120 Minuten eine.'),
-      h('div', { class: 'two' }, field('Plätze je Gruppe', cap), field('Preis in € (leer = Standard)', price)),
+      h('div', { class: 'two' }, field('Plätze je Gruppe', cap), field('Preis in €', price)),
       field('Ab', from), end.nodes,
       h('label', { class: 'check' }, skip, 'In Ferien und an freien Tagen keine Termine'),
       preview, prio.node,
       h('p', { class: 'small' }, 'Bevor die Serie endet, fragt dich die App, ob du sie weiterführen möchtest. Einzelne Termine kannst du im Kalender ändern oder absagen.')),
     actions: [
+      backAction(onDate, typeId),
       { label: 'Abbrechen', class: 'ghost' },
       {
         label: 'Anlegen', class: 'primary',
@@ -1392,7 +1407,7 @@ function seriesDialog(typeId, onDate) {
               await rpc('owner_create_series', {
                 p_token: token, p_lesson_type: type.value, p_weekday: w, p_start_time: st,
                 p_duration_min: Number(dur.value), p_capacity: Number(cap.value),
-                p_price_euro: price.value === '' ? null : Number(price.value),
+                p_price_euro: priceValue(price, type.value),
                 p_start_date: s.start_date, p_end_date: s.end_date, p_horizon_weeks: 12,
                 p_pattern: pattern, p_interval_weeks: s.interval_weeks,
                 p_month_weeks: pattern === 'monatlich' ? s.month_weeks : null, p_month_day: pattern === 'monatstag' ? s.month_day : null,
@@ -1597,7 +1612,7 @@ const SETTINGS_CATS = [
   { id: 'ferien', title: 'Ferien & freie Tage', sub: () => { const f = state.info.free_days.find((x) => x.kind === 'ferien' && x.to >= isoDay(new Date())); return f ? `Als Nächstes: ${f.label} (${dm(f.from)} bis ${dm(f.to)})` : 'Ferien, Feiertage, eigene freie Tage'; } },
   { id: 'karten', title: 'Reitstundenkarten', sub: () => `${state.cardInfo.products.filter((p) => p.active).length} Karten im Angebot (z. B. 6er-Karte)` },
   { id: 'kasse', title: 'Zahlungen & PayPal', sub: () => 'Einnahmen je Monat, PayPal-Knopf für Kunden' },
-  { id: 'unterlagen', title: 'Unterlagen zum Unterschreiben', sub: () => state.cust.doc_types.filter((d) => d.active).map((d) => d.name).join(', ') || 'AGB, Haftungsausschluss …' },
+  { id: 'unterlagen', title: 'Unterlagen & Unterschriften', sub: () => state.cust.doc_types.filter((d) => d.active).map((d) => d.name).join(', ') || 'AGB, Haftungsausschluss …' },
   { id: 'ankuendigungen', title: 'Ankündigungen', sub: () => `${state.announcements.length} sichtbar` },
   { id: 'konto', title: 'Benachrichtigungen & Zugang', sub: () => 'Push, Einladung, eigener Code, Abmelden' },
 ];
