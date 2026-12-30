@@ -1,5 +1,5 @@
 // Service Worker: speichert nur die App-Dateien (Offline-Hülle). Daten aus der Datenbank werden NIE gespeichert.
-const VERSION = 'v22';
+const VERSION = 'v23';
 const SHELL = [
   './', 'index.html', 'styles.css', 'config.js', 'manifest.webmanifest',
   'verwaltung/', 'verwaltung/manifest.webmanifest', 'gutschein/', 'gutschein/blatt.css', 'gutschein/druck.css', 'js/gift.js', 'js/sheet.js',
