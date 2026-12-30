@@ -139,7 +139,7 @@ const payCard = (c, kind, amount, how) => rpc('owner_card_payment', { p_token: t
 async function rejectCard(c, btn) {
   const n = c.summary.booked;
   if (!(await confirmDialog('Karte ablehnen', `${c.label} von ${c.rider_name} ablehnen?${n ? ` Alle kommenden Termine dieser Karte (${n}) werden abgesagt und die Plätze sind wieder frei.` : ''}${Number(c.paid_euro) > 0 ? ` Achtung: ${fmt.euro(c.paid_euro)} wurden schon bezahlt.` : ''}`, 'Karte ablehnen', true))) return;
-  act(btn, () => rpc('owner_cancel_card', { p_token: token, p_card: c.id }), 'Karte abgelehnt, die Plätze sind wieder frei.');
+  act(btn, () => rpc('owner_cancel_card', { p_token: token, p_card: c.id }), 'Kartenanfrage abgelehnt, die Plätze sind wieder frei.');
 }
 const cardHead = (c, sub) => h('div', { class: 'spread' },
   h('div', null, h('strong', null, `${c.rider_name} (${c.family_name})`), h('p', { class: 'small' }, sub)),
@@ -148,9 +148,9 @@ const cardHead = (c, sub) => h('div', { class: 'spread' },
 function newCardCard(c) {
   return h('article', { class: 'card compact' },
     cardHead(c, `${c.label} · ${fmt.when(c.created_at)}${Number(c.discount_pct) > 0 ? ` · ${Number(c.discount_pct)} % Stammkunden-Rabatt` : ''}`),
-    h('p', { class: 'small' }, `${c.summary.booked} von ${c.lessons} Terminen gebucht. Nach der ersten Stunde wirst du nach der Bezahlung gefragt.`),
+    h('p', { class: 'small' }, `${c.summary.booked} von ${c.lessons} Terminen reserviert. Nach der ersten Stunde wirst du nach der Bezahlung gefragt.`),
     h('div', { class: 'row' },
-      h('button', { class: 'primary small', type: 'button', onclick: (e) => act(e.currentTarget, () => payCard(c, 'gesehen'), 'In Ordnung.') }, 'In Ordnung'),
+      h('button', { class: 'primary small', type: 'button', onclick: (e) => act(e.currentTarget, () => payCard(c, 'gesehen'), 'Karte bestätigt.') }, 'Bestätigen'),
       h('button', { class: 'small', type: 'button', onclick: () => payDialog(c) }, 'Schon bezahlt?'),
       h('button', { class: 'danger small', type: 'button', onclick: (e) => rejectCard(c, e.currentTarget) }, 'Ablehnen')));
 }
@@ -340,7 +340,7 @@ function viewTasks() {
   if (state.pending.length) sections.push(section('Neue Anmeldungen', state.pending.map(pendingCard)));
   if (payCards().length) sections.push(section('Wurde bezahlt?', payCards().map(payTaskCard)));
   if (state.info.due.length) sections.push(section('Serie endet: weiterführen?', state.info.due.map(dueCard)));
-  if (newCards().length) sections.push(section('Neue Karten', newCards().map(newCardCard)));
+  if (newCards().length) sections.push(section('Kartenanfragen', newCards().map(newCardCard)));
   if (movableHint()) sections.push(section('Einmal im Jahr', [movableCard()]));
   if (reviewDocs().length) sections.push(section('Unterlagen prüfen', reviewDocs().map(reviewCard)));
 
@@ -1574,7 +1574,7 @@ function settingsSections() {
             h('p', { class: 'small' }, `${p.lessons} × ${p.type_label} · ${fmt.euro(p.price_euro)}${savingText(p)}${p.active ? '' : ' · ausgeblendet'}`),
             p.description ? h('p', { class: 'small muted' }, p.description) : null),
           h('button', { class: 'small ghost', type: 'button', onclick: () => cardProductDialog(p) }, 'Bearbeiten'))))
-        : h('p', { class: 'small' }, 'Noch keine Karte. Kunden können Karten kaufen, sobald du eine anlegst.'),
+        : h('p', { class: 'small' }, 'Noch keine Karte. Kunden können Karten anfragen, sobald du eine anlegst.'),
       h('button', { class: 'primary', type: 'button', onclick: () => cardProductDialog() }, 'Karte anlegen'),
     ],
     ankuendigungen: [
@@ -1645,7 +1645,7 @@ function cardProductDialog(p) {
       field('Vergleichspreis in € (freiwillig)', normal, 'So viel würden die Stunden einzeln kosten. Leer lassen = automatisch aus dem Stundenpreis.'),
       preview,
       field('Beschreibung (freiwillig)', desc, 'Sehen die Kunden bei der Karte.'),
-      h('label', { class: 'check' }, active, 'Kunden können diese Karte kaufen'),
+      h('label', { class: 'check' }, active, 'Kunden können diese Karte anfragen'),
       h('p', { class: 'small' }, 'Die Kunden fragen die Karte in der App an (oder du legst sie unter „Kunden“ direkt an). Die Termine können sofort gebucht werden, von den Kunden selbst oder von dir. Nach jeder Stunde fragt dich die App, ob bezahlt wurde. Änderungen gelten nur für neue Karten.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
