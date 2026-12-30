@@ -202,9 +202,11 @@ function yearGrid(cursor, byDay, today, openMonth, free) {
         const d = addDays(start, i);
         if (d.getMonth() !== m) return h('i', { class: 'md empty' });
         const list = byDay.get(dayKey(d)) || [];
-        const best = list.length ? [...list].sort((a, b) => COLOR_ORDER[a.color] - COLOR_ORDER[b.color])[0].color : '';
+        // Wie im Monat: der Tag bleibt normal, darunter ein kleiner Balken je Farbe
+        const colors = [...new Set(list.map((it) => it.color))].sort((a, b) => COLOR_ORDER[a] - COLOR_ORDER[b]).slice(0, 3);
         const fd = free(d)[0];
-        return h('i', { class: `md ${best || we(d) || (fd ? `fk ${fd.kind}` : '')}${sameDay(d, today) ? ' today' : ''}` }, String(d.getDate()));
+        return h('i', { class: `md ${we(d) || (fd ? `fk ${fd.kind}` : '')}${sameDay(d, today) ? ' today' : ''}` }, String(d.getDate()),
+          colors.map((c) => h('b', { class: `bar ${c}` })));
       })));
   }));
 }
