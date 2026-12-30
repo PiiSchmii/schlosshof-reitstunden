@@ -218,7 +218,7 @@ function render() {
       h('img', { src: LOGO, alt: '' }),
       h('div', { class: 'title' }, h('strong', null, 'Schlosshof Reitstunden'), h('span', null, state.family.name)),
     ),
-    h('main', null, viewAnnouncements(), content),
+    h('main', null, reminderCard(), viewAnnouncements(), content),
     h('nav', { class: 'tabbar', 'aria-label': 'Bereiche' }, h('div', { class: 'inner' },
       tabs.map((t) => h('button', {
         type: 'button',
@@ -261,6 +261,61 @@ function viewAccount() {
   ];
 }
 
+// ---------------------------------------------------------------- Nächste Reitstunde: was mitbringen?
+const nextLesson = () => state.account?.next || null;
+const dayText = (day) => fmt.short(`${day}T12:00:00`);
+// Öffnet PayPal mit dem Betrag. Der Name kommt aus Kims Einstellungen und ist in der Datenbank geprüft.
+function paypalButton(amount) {
+  const name = state.account?.paypal;
+  if (!name || !(amount > 0)) return null;
+  return h('a', { class: 'btn-link', href: `https://paypal.me/${encodeURIComponent(name)}/${amount.toFixed(2)}EUR`, target: '_blank', rel: 'noopener noreferrer' }, `${fmt.euro(amount)} mit PayPal bezahlen`);
+}
+function bringBlock(n) {
+  const total = Number(n.total);
+  if (!total) return h('p', { class: 'result' }, h('strong', null, 'Schon alles bezahlt.'), ' Du musst kein Geld mitbringen.');
+  const today = total - Number(n.open);
+  return [
+    h('p', { class: 'bring' }, 'Bitte bring mit: ', h('strong', null, fmt.euro(total))),
+    Number(n.open) > 0 ? h('p', { class: 'small' }, `${today > 0 ? `${fmt.euro(today)} für die Reitstunde und ` : ''}${fmt.euro(n.open)}, die noch offen sind. Genaueres steht unter „Konto“.`) : null,
+    h('p', { class: 'small' }, 'Am liebsten passend. Du kannst auch gern mit PayPal bezahlen.'), paypalButton(total)];
+}
+const lessonLines = (n) => n.lessons.map((l) => h('p', null, h('strong', null, `${relDay(l.at)}, ${fmt.time(l.at)} Uhr`), h('br'), `${l.rider} · ${l.title}`));
+
+// Ab dem Tag vorher: freundliche Erinnerung ganz oben, bis sie weggetippt wird
+const REMIND_KEY = 'schlosshof.reminderSeen';
+const reminderKey = (n) => `${n.day}|${n.total}|${n.lessons.map((l) => l.id).join()}`;
+const reminderDue = () => {
+  const n = nextLesson();
+  return n && n.day <= fmt.dayKey(new Date(Date.now() + 864e5)) && localStorage.getItem(REMIND_KEY) !== reminderKey(n) ? n : null;
+};
+let reminderShown = null; // nur beim ersten Zeigen von oben hereinschieben
+function reminderCard() {
+  const n = reminderDue();
+  if (!n) return null;
+  const first = reminderShown !== reminderKey(n); reminderShown = reminderKey(n);
+  return h('section', { class: first ? 'card reminder slide' : 'card reminder', 'aria-label': 'Erinnerung' },
+    h('h2', null, n.greeting.title), h('p', null, n.greeting.text), lessonLines(n), bringBlock(n), h('p', null, 'Bis bald, Kim'),
+    h('button', { class: 'block', type: 'button', onclick: () => { localStorage.setItem(REMIND_KEY, reminderKey(n)); render(); } }, 'Alles klar'));
+}
+// Sonst eine kurze Zeile bei den Terminen
+function nextCard() {
+  const n = nextLesson();
+  if (!n || reminderDue()) return null;
+  return h('article', { class: 'card compact' }, h('span', { class: 'small muted' }, 'Deine nächste Reitstunde'),
+    h('div', { class: 'spread' }, h('div', null, n.lessons.map((l) => h('p', null, h('strong', null, `${dayText(n.day)}, ${fmt.time(l.at)} Uhr`), ` · ${l.rider}`))),
+      h('span', { class: Number(n.total) ? 'pill warn' : 'pill free' }, Number(n.total) ? `${fmt.euro(n.total)} mitbringen` : 'Schon bezahlt')));
+}
+// Direkt nach dem Buchen: was wurde gebucht und wie viel Geld wird gebraucht?
+function bookedDialog(title, lines) {
+  const n = nextLesson();
+  return openDialog({
+    title,
+    body: h('div', { class: 'stack' }, lines,
+      n ? [h('h3', null, `Zu deiner nächsten Reitstunde am ${dayText(n.day)}`), bringBlock(n)] : null),
+    actions: [{ label: 'Alles klar', class: 'primary' }],
+  });
+}
+
 // Was ist offen, was ist im Voraus bezahlt, was wurde schon bezahlt
 const PAY_WHY = { zu_spaet: 'zu spät abgesagt', nicht_da: 'nicht gekommen' };
 const PAY_HOW = { bar: 'bar', paypal: 'PayPal' };
@@ -273,6 +328,7 @@ function moneyCard() {
   return h('article', { class: 'card', id: 'money-card' },
     h('h2', null, 'Bezahlen'),
     h('p', { class: open ? 'result pay-due' : 'result' }, h('strong', null, open ? `Noch zu bezahlen: ${fmt.euro(open)}` : 'Alles bezahlt.')),
+    paypalButton(open),
     a.open.map((x) => line(`${x.rider}: ${x.title}`, fmt.euro(x.amount), x.kind === 'karte' ? 'Karte' : `${fmt.when(x.at)}${PAY_WHY[x.reason] ? ` · ${PAY_WHY[x.reason]}` : ''}`)),
     ahead.length ? [h('h3', null, 'Schon im Voraus bezahlt'), ahead.map((c) => line(`${riderName(c.rider_id)}: ${c.label}`, `noch ${c.summary.available} frei`))] : null,
     a.payments.length ? h('details', null, h('summary', null, 'Das hast du schon bezahlt'),
@@ -288,7 +344,7 @@ function statsCard() {
     row('Genommen', s.taken), row('Rechtzeitig storniert', s.ontime), row('Zu spät storniert oder nicht gekommen', s.late));
 }
 
-const familyPush = () => pushControls({ role: 'family', token, hint: 'Du bekommst eine Mitteilung, wenn Kim auf eine Stornierung oder einen Terminwunsch antwortet, eine Stunde absagt oder verschiebt, deine Karte als bezahlt einträgt oder wenn du neue Termine zuerst buchen darfst.' });
+const familyPush = () => pushControls({ role: 'family', token, hint: 'Du bekommst am Tag vorher eine Erinnerung an deine Reitstunde mit dem Betrag. Außerdem eine Mitteilung, wenn Kim auf eine Stornierung oder einen Terminwunsch antwortet, eine Stunde absagt oder verschiebt, deine Karte als bezahlt einträgt oder wenn du neue Termine zuerst buchen darfst.' });
 
 // Einmaliger Hinweis bei den Terminen, bis eingeschaltet oder weggetippt
 const PUSH_HINT_KEY = 'schlosshof.pushHint';
@@ -297,7 +353,7 @@ function pushHint() {
   const done = () => localStorage.setItem(PUSH_HINT_KEY, '1');
   return h('article', { class: 'card compact' },
     h('strong', null, 'Mitteilungen aufs Handy?'),
-    h('p', { class: 'small' }, 'Dann erfährst du sofort, wenn Kim dir antwortet oder eine Stunde ausfällt.'),
+    h('p', { class: 'small' }, 'Dann erinnern wir dich am Tag vorher an deine Reitstunde, und du erfährst sofort, wenn eine Stunde ausfällt.'),
     h('div', { class: 'row' },
       h('button', { class: 'primary small', type: 'button', onclick: () => { done(); tab = 'konto'; render(); document.querySelector('#push-card')?.scrollIntoView({ block: 'center' }); } }, 'Einschalten'),
       h('button', { class: 'ghost small', type: 'button', onclick: () => { done(); render(); } }, 'Nicht jetzt')));
@@ -486,7 +542,12 @@ function planDialog({ typeId, slot, card, riderId, product }) {
         booked = res.booked;
       } },
     ],
-  }).then(async () => { if (booked) { await load(); toast(booked === 1 ? 'Termin gebucht.' : `${booked} Termine gebucht.`); } });
+  }).then(async () => {
+    if (!booked) return;
+    await load();
+    const dates = (state.slots || []).filter((s) => chosen.has(s.id)).map((s) => fmt.when(s.starts_at));
+    bookedDialog(booked === 1 ? 'Termin gebucht!' : `${booked} Termine gebucht!`, h('ul', { class: 'plain small' }, dates.map((d) => h('li', null, d))));
+  });
 }
 
 // Reitferienkurs: alle Tage auf einmal oder einzelne Tage
@@ -517,7 +578,11 @@ function courseDialog(slot) {
         p_total: Math.round(d.reduce((a, s) => a + Number(s.price_euro || 0), 0) * 100) / 100 });
       booked = res.booked;
     } }],
-  }).then(async () => { if (booked) { await load(); toast(booked === 1 ? 'Tag gebucht.' : `${booked} Tage gebucht.`); } });
+  }).then(async () => {
+    if (!booked) return;
+    await load();
+    bookedDialog(booked === 1 ? 'Tag gebucht!' : `${booked} Tage gebucht!`, h('p', null, `${slot.type_label}. Du bezahlst jeden Tag einzeln.`));
+  });
 }
 
 // Frei gewordene Plätze (andere Familie hat abgesagt): einmal kurz Bescheid geben
@@ -573,7 +638,7 @@ function viewSlots() {
   const head = h('div', { class: 'section-head' }, h('h1', null, 'Termine'));
   if (!state.riders.length) return [head, empty('In deinem Konto ist noch niemand zum Reiten eingetragen. Bitte sag Kim Bescheid.')];
   const items = calItems();
-  return [head, roundBanners(), pushHint(),
+  return [head, nextCard(), roundBanners(), pushHint(),
     items.length ? null : h('p', { class: 'muted' }, 'Gerade sind keine Termine eingestellt. Schau bald wieder vorbei!'),
     calendarView({
       freeDays: state.free_days,
@@ -674,18 +739,15 @@ async function bookFlow(slot, remaining, btn) {
     r.last_minute_reward ? `${riderName(r.id)}: Nachrücker-Bonus – ${fmt.reward(r.last_minute_reward.reward_type, r.last_minute_reward.reward_value)}` : null,
   ].filter(Boolean));
   const pays = results.map((r) => {
+    const card = cardOfBooking(r.booking_id);
+    if (card) return `${riderName(r.id)}: schon bezahlt, geht von „${card.label}“ ab.`;
     const p = priceWithRewards(slot.price_euro, [r.last_minute_reward]);
-    return p.discounted ? `${riderName(r.id)} zahlt für diese Stunde nur ${fmt.euro(p.final)} statt ${fmt.euro(p.base)}.` : null;
-  }).filter(Boolean);
-  if (bonuses.length) {
-    await openDialog({
-      title: 'Gebucht – mit Bonus!',
-      body: h('div', { class: 'stack' }, bonuses.map((b) => h('div', { class: 'bonus' }, icon('gift'), b)),
-        pays.map((t) => h('p', { class: 'pay' }, h('strong', null, t))),
-        h('p', { class: 'small' }, 'Kim löst den Bonus vor Ort für dich ein.')),
-      actions: [{ label: 'Super', class: 'primary' }],
-    });
-  } else toast(results.length > 1 ? 'Stunden gebucht.' : 'Stunde gebucht.');
+    return `${riderName(r.id)}: ${p.discounted ? `nur ${fmt.euro(p.final)} statt ${fmt.euro(p.base)}` : fmt.euro(p.final)}`;
+  });
+  await bookedDialog(bonuses.length ? 'Gebucht, mit Bonus!' : 'Gebucht!', [
+    h('p', null, h('strong', null, slot.type_label), h('br'), `${relDay(slot.starts_at)}, ${fmt.range(slot.starts_at, slot.ends_at)}`),
+    bonuses.length ? [bonuses.map((b) => h('div', { class: 'bonus' }, icon('gift'), b)), h('p', { class: 'small' }, 'Kim löst den Bonus vor Ort für dich ein.')] : null,
+    pays.map((t) => h('p', null, t))]);
 }
 
 // ---------------------------------------------------------------- Meine Stunden
@@ -753,6 +815,10 @@ function bookingCard(b) {
       war_nicht_da: h('span', { class: 'pill full' }, 'Nicht da gewesen'),
       offen: h('span', { class: 'pill full' }, 'Teilnahme wird noch bestätigt'),
     }[b.attendance];
+  }
+  if (!card && b.is_future && b.status === 'aktiv' && !(cc && cc.outcome)) {
+    const done = (state.account?.settled || []).includes(b.id);
+    if (done || pay.final > 0) rewards.unshift(h('p', null, h('span', { class: done ? 'pill free' : 'pill warn' }, done ? 'Schon bezahlt' : `Bitte mitbringen: ${fmt.euro(pay.final)}`)));
   }
   return h('article', { class: 'card' },
     h('div', { class: 'spread' },

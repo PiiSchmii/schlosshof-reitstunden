@@ -1515,7 +1515,7 @@ const SETTINGS_CATS = [
   { id: 'stunden', title: 'Stundentypen, Preise & wiederkehrende Termine', sub: () => `${state.lesson_types.filter((t) => t.active).length} Stundentypen · ${activeSeries().length} wiederkehrende Termine` },
   { id: 'ferien', title: 'Ferien & freie Tage', sub: () => { const f = state.info.free_days.find((x) => x.kind === 'ferien' && x.to >= isoDay(new Date())); return f ? `Als Nächstes: ${f.label} (${dm(f.from)} bis ${dm(f.to)})` : 'Ferien, Feiertage, eigene freie Tage'; } },
   { id: 'karten', title: 'Reitstundenkarten', sub: () => `${state.cardInfo.products.filter((p) => p.active).length} Karten im Angebot (z. B. 6er-Karte)` },
-  { id: 'kasse', title: 'Zahlungen', sub: () => 'Einnahmen je Monat, bar und PayPal' },
+  { id: 'kasse', title: 'Zahlungen & PayPal', sub: () => 'Einnahmen je Monat, PayPal-Knopf für Kunden' },
   { id: 'unterlagen', title: 'Unterlagen zum Unterschreiben', sub: () => state.cust.doc_types.filter((d) => d.active).map((d) => d.name).join(', ') || 'AGB, Haftungsausschluss …' },
   { id: 'ankuendigungen', title: 'Ankündigungen', sub: () => `${state.announcements.length} sichtbar` },
   { id: 'konto', title: 'Benachrichtigungen & Zugang', sub: () => 'Push, Einladung, eigener Code, Abmelden' },

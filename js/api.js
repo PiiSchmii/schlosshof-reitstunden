@@ -63,6 +63,7 @@ const MESSAGES = {
   UNTERLAGE_NICHT_GEFUNDEN: 'Diese Unterlage gibt es nicht mehr.',
   FOTO_UNGUELTIG: 'Dieses Foto konnte nicht gespeichert werden. Bitte mach ein neues.',
   ZU_VIELE_FOTOS: 'Mehr als 6 Fotos je Unterschrift gehen nicht.',
+  PAYPAL_UNGUELTIG: 'Bitte nur deinen PayPal.Me-Namen oder den Link paypal.me/DeinName eintragen.',
   AKTION_UNGUELTIG: 'Das hat nicht geklappt. Bitte lade die Seite neu.',
 };
 

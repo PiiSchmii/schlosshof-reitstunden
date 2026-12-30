@@ -418,6 +418,16 @@ export function docSettings() {
     h('button', { class: 'primary', type: 'button', onclick: () => docTypeDialog() }, 'Unterlage anlegen')];
 }
 
+// PayPal.Me-Name: Kunden bekommen damit einen Knopf, der PayPal mit dem richtigen Betrag öffnet
+function paypalCard() {
+  const inp = h('input', { maxlength: 80, autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', value: cust().paypal || '', placeholder: 'z. B. paypal.me/DeinName' });
+  return h('article', { class: 'card compact' }, h('strong', null, 'PayPal-Knopf für Kunden'),
+    h('p', { class: 'small' }, cust().paypal ? 'Eingeschaltet. Kunden öffnen PayPal mit einem Tipp, der Betrag steht schon drin.' : 'Trag deinen PayPal.Me-Link ein. Kunden öffnen PayPal dann mit einem Tipp, der Betrag steht schon drin.'),
+    field('Dein PayPal.Me-Link', inp, 'Leer lassen, wenn du keinen Knopf möchtest.'),
+    h('div', { class: 'row' }, h('button', { class: 'small', type: 'button', onclick: async (e) => { if (await run(e.currentTarget, async () => { await call('owner_save_paypal', { p_name: inp.value }); return true; }, 'Gespeichert.')) ctx.load(); } }, 'Speichern'),
+      cust().paypal ? h('a', { class: 'small', href: `https://paypal.me/${encodeURIComponent(cust().paypal)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Link prüfen') : null));
+}
+
 const cash = { month: null };
 export function cashSettings() {
   const now = new Date(); if (!cash.month) cash.month = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -437,6 +447,6 @@ export function cashSettings() {
       rows.length ? h('section', { class: 'card' }, rows.map((r) => h('div', { class: 'person' }, h('div', { class: 'spread' }, h('strong', null, `${r.name}${r.deleted ? ' (gelöscht)' : ''}`), h('strong', { class: 'price' }, fmt.euro(r.amount))), h('span', { class: 'small' }, `${date(r.at)} · ${METHOD[r.method]} · ${r.title}`)))) : empty('In diesem Monat gibt es keine Zahlungen.'));
   }
   draw();
-  return [h('div', { class: 'week-nav' }, h('button', { class: 'small', type: 'button', 'aria-label': 'Voriger Monat', onclick: () => step(-1) }, '‹'), title, next), box,
+  return [paypalCard(), h('div', { class: 'week-nav' }, h('button', { class: 'small', type: 'button', 'aria-label': 'Voriger Monat', onclick: () => step(-1) }, '‹'), title, next), box,
     h('p', { class: 'small muted' }, 'Diese Übersicht hilft dir beim Nachsehen. Sie ersetzt keine Buchhaltung. Löschst du einen Kunden, bleiben seine Zahlungen mit Namen hier stehen.')];
 }

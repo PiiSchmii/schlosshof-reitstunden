@@ -58,7 +58,8 @@ const FREE_SHORT = {
   'Beweglicher Ferientag': 'frei', Fronleichnam: 'Fronleich.',
 };
 export const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-export const FREE_LEGEND = [{ color: 'fk ferien', label: 'Ferien' }, { color: 'fk feiertag', label: 'Feiertag' }, { color: 'fk eigen', label: 'freier Tag' }];
+const isWe = (d) => d.getDay() === 0 || d.getDay() === 6;
+export const FREE_LEGEND = [{ color: 'we', label: 'Wochenende' }, { color: 'fk ferien', label: 'Ferien' }, { color: 'fk feiertag', label: 'Feiertag' }, { color: 'fk eigen', label: 'freier Tag' }];
 function freeFinder(freeDays) {
   const list = [...(freeDays || [])].sort((a, b) => FREE_ORDER[a.kind] - FREE_ORDER[b.kind]);
   return (d) => { const k = isoDay(d); return list.filter((f) => f.from <= k && k <= f.to); };
@@ -194,7 +195,7 @@ function monthGrid(cursor, byDay, selected, today, pick, free) {
       const list = byDay.get(dayKey(d)) || [];
       const fd = free(d);
       const cls = ['day', fd.length ? `fk ${fd[0].kind}` : '', d.getMonth() !== c.getMonth() ? 'other' : '', sameDay(d, today) ? 'today' : '',
-        selected && sameDay(d, selected) ? 'sel' : '', (d.getDay() === 0) ? 'sun' : ''].filter(Boolean).join(' ');
+        selected && sameDay(d, selected) ? 'sel' : '', isWe(d) ? 'we' : '', (d.getDay() === 0) ? 'sun' : ''].filter(Boolean).join(' ');
       return h('button', {
         type: 'button', class: cls, onclick: () => pick(d),
         'aria-label': `${d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}: ${list.length ? `${list.length} Termin(e)` : 'keine Termine'}${fd.length ? `, ${fd.map((f) => f.label).join(', ')}` : ''}`,
@@ -215,7 +216,7 @@ function yearGrid(cursor, byDay, today, openMonth, free) {
         const list = byDay.get(dayKey(d)) || [];
         const best = list.length ? [...list].sort((a, b) => COLOR_ORDER[a.color] - COLOR_ORDER[b.color])[0].color : '';
         const fd = free(d)[0];
-        return h('i', { class: `md ${best || (fd ? `fk ${fd.kind}` : '')}${sameDay(d, today) ? ' today' : ''}` }, String(d.getDate()));
+        return h('i', { class: `md ${best || `${fd ? `fk ${fd.kind}` : ''}${isWe(d) ? ' we' : ''}`}${sameDay(d, today) ? ' today' : ''}` }, String(d.getDate()));
       })));
   }));
 }
@@ -234,14 +235,14 @@ function timeGrid(days, byDay, selected, today, pick, free) {
   const single = days.length === 1;
   return h('div', { class: single ? 'cal-time single' : 'cal-time' },
     h('div', { class: 'tg-head' }, h('span'), days.map((d, i) => h('button', {
-      type: 'button', class: ['tg-day', free(d).length ? `fk ${free(d)[0].kind}` : '', sameDay(d, today) ? 'today' : '', selected && sameDay(d, selected) ? 'sel' : ''].filter(Boolean).join(' '),
+      type: 'button', class: ['tg-day', free(d).length ? `fk ${free(d)[0].kind}` : '', isWe(d) ? 'we' : '', sameDay(d, today) ? 'today' : '', selected && sameDay(d, selected) ? 'sel' : ''].filter(Boolean).join(' '),
       onclick: () => pick(d),
     }, h('span', null, WD[(d.getDay() + 6) % 7]), h('strong', null, String(d.getDate())), freeLabel(days, i, free, 0, false)))),
     h('div', { class: 'tg-body', style: { height: `${height}px` } },
       h('div', { class: 'tg-hours' }, Array.from({ length: to - from }, (_, i) => h('span', { style: { top: `${i * HOUR}px` } }, `${from + i}:00`))),
       days.map((d) => {
         const list = byDay.get(dayKey(d)) || [];
-        return h('div', { class: 'tg-col', onclick: (e) => { if (e.target === e.currentTarget) pick(d); } },
+        return h('div', { class: isWe(d) && !free(d).length ? 'tg-col we' : 'tg-col', onclick: (e) => { if (e.target === e.currentTarget) pick(d); } },
           Array.from({ length: to - from }, (_, i) => h('i', { class: 'tg-line', style: { top: `${i * HOUR}px` } })),
           layout(list).map(({ it, col, cols }) => {
             const s = new Date(it.start); const e = new Date(it.end);
