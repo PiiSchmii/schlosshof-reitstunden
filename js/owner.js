@@ -1574,7 +1574,7 @@ function settingsSections() {
             h('p', { class: 'small' }, `${p.lessons} × ${p.type_label} · ${fmt.euro(p.price_euro)}${savingText(p)}${p.active ? '' : ' · ausgeblendet'}`),
             p.description ? h('p', { class: 'small muted' }, p.description) : null),
           h('button', { class: 'small ghost', type: 'button', onclick: () => cardProductDialog(p) }, 'Bearbeiten'))))
-        : h('p', { class: 'small' }, 'Noch keine Karte. Kunden können Karten nehmen, sobald du eine anlegst.'),
+        : h('p', { class: 'small' }, 'Noch keine Karte. Kunden können Karten kaufen, sobald du eine anlegst.'),
       h('button', { class: 'primary', type: 'button', onclick: () => cardProductDialog() }, 'Karte anlegen'),
     ],
     ankuendigungen: [
@@ -1645,7 +1645,7 @@ function cardProductDialog(p) {
       field('Vergleichspreis in € (freiwillig)', normal, 'So viel würden die Stunden einzeln kosten. Leer lassen = automatisch aus dem Stundenpreis.'),
       preview,
       field('Beschreibung (freiwillig)', desc, 'Sehen die Kunden bei der Karte.'),
-      h('label', { class: 'check' }, active, 'Kunden können diese Karte nehmen'),
+      h('label', { class: 'check' }, active, 'Kunden können diese Karte kaufen'),
       h('p', { class: 'small' }, 'Die Kunden fragen die Karte in der App an (oder du legst sie unter „Kunden“ direkt an). Die Termine können sofort gebucht werden, von den Kunden selbst oder von dir. Nach jeder Stunde fragt dich die App, ob bezahlt wurde. Änderungen gelten nur für neue Karten.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },

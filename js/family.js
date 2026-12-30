@@ -1014,7 +1014,7 @@ function productCard(p) {
         h('strong', { class: 'price' }, fmt.euro(p.price_euro)))),
     s ? h('p', null, h('span', { class: 'pill free' }, `Du sparst ${fmt.euro(s.save)} (${Math.round((s.save / s.normal) * 100)} %)`)) : null,
     p.description ? h('p', { class: 'small' }, p.description) : null,
-    h('button', { class: 'primary block', type: 'button', onclick: () => buyCardFlow(p) }, `${p.label} nehmen`));
+    h('button', { class: 'primary block', type: 'button', onclick: () => buyCardFlow(p) }, `${p.label} kaufen`));
 }
 function viewCards() {
   return [
@@ -1037,7 +1037,7 @@ function viewOfferedCards() {
   const products = state.card_products || [];
   return [
     products.length
-      ? [h('p', { class: 'muted' }, 'Mit einer Karte nimmst du mehrere Stunden auf einmal. Die Termine kannst du sofort buchen, bezahlt wird bei Kim.'), products.map(productCard)]
+      ? [h('p', { class: 'muted' }, 'Mit einer Karte kaufst du mehrere Stunden auf einmal. Die Termine kannst du sofort buchen, bezahlt wird bei Kim.'), products.map(productCard)]
       : empty('Gerade bietet Kim keine Karten an.'),
   ];
 }
@@ -1068,19 +1068,19 @@ function riderCardView(c) {
       h('div', { class: 'lesson-boxes', role: 'img', 'aria-label': `${s.used} von ${s.total} Stunden genommen` }, boxes),
       h('p', null, h('strong', null, `${s.used} von ${s.total} genommen`), ` · ${s.booked} gebucht${s.waiting ? ` · ${s.waiting} kurzfristig abgesagt` : ''} · ${s.available} noch frei`),
       s.available ? h('button', { class: 'primary block', type: 'button', onclick: () => bookWithCardFlow(c) }, `Termine buchen (noch ${s.available} frei)`) : null,
-      usedUp && !c.prepaid ? h('p', { class: 'pay' }, 'Diese Karte ist aufgebraucht. Für weitere Stunden nimm einfach eine neue Karte.') : null,
-      usedUp && product ? h('button', { class: 'block', type: 'button', onclick: () => buyCardFlow(product) }, `Neue ${product.label} nehmen`) : null,
+      usedUp && !c.prepaid ? h('p', { class: 'pay' }, 'Diese Karte ist aufgebraucht. Für weitere Stunden kauf einfach eine neue Karte.') : null,
+      usedUp && product ? h('button', { class: 'block', type: 'button', onclick: () => buyCardFlow(product) }, `Neue ${product.label} kaufen`) : null,
       c.bookings.length ? h('ul', { class: 'plain small' }, c.bookings.map((b) => h('li', null, `${fmt.when(b.starts_at)} – ${cardLine(b)}`))) : null,
       payBadge(c),
       untouched ? h('button', {
         class: 'small ghost', type: 'button',
         onclick: async (e) => {
           const btn = e.currentTarget;
-          if (!(await confirmDialog('Karte zurückgeben', `Die ${c.label} doch nicht nehmen? Es ist noch kein Termin gebucht.`, 'Karte zurückgeben', true))) return;
+          if (!(await confirmDialog('Karte zurückgeben', `Die ${c.label} doch nicht kaufen? Es ist noch kein Termin gebucht.`, 'Karte zurückgeben', true))) return;
           const r = await run(btn, () => rpc('family_withdraw_card', { p_token: token, p_card: c.id }), 'Karte zurückgegeben.');
           if (r !== undefined) load();
         },
-      }, 'Doch nicht nehmen') : null,
+      }, 'Doch nicht kaufen') : null,
     ],
   );
 }
@@ -1090,7 +1090,7 @@ async function buyCardFlow(p) {
   const riderSel = h('select', null, riders.map((r) => h('option', { value: r.id }, r.first_name)));
   let cardId = null;
   const ok = await openDialog({
-    title: `${p.label} nehmen`,
+    title: `${p.label} kaufen`,
     body: h('div', { class: 'stack' },
       h('p', null, `${p.lessons} × ${p.type_label} für `, h('strong', null, fmt.euro(p.price_euro)),
         savingOf(p) ? ` statt ${fmt.euro(savingOf(p).normal)} – du sparst ${fmt.euro(savingOf(p).save)}.` : '.'),
@@ -1101,12 +1101,12 @@ async function buyCardFlow(p) {
     actions: [
       { label: 'Abbrechen', class: 'ghost', value: false },
       {
-        label: 'Karte nehmen', class: 'primary',
+        label: 'Karte kaufen', class: 'primary',
         onClick: async () => { cardId = await rpc('family_buy_card', { p_token: token, p_product: p.id, p_rider: riderSel.value }); return true; },
       },
     ],
   });
-  if (ok === true) { tab = 'karte'; cardView = 'meine'; await load(); window.scrollTo(0, 0); toast('Karte angelegt.');
+  if (ok === true) { tab = 'karte'; cardView = 'meine'; await load(); window.scrollTo(0, 0); toast('Karte gekauft. Bezahlt wird bei Kim.');
     const c = cards().find((x) => x.id === cardId);
     if (c && !document.querySelector('dialog[open]')) bookWithCardFlow(c);
   }
