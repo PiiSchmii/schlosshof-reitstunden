@@ -1196,8 +1196,57 @@ function viewCards() {
   return [
     h('h1', null, 'Karten'),
     switcher('Karten anzeigen', [['meine', 'Meine Karten'], ['moeglich', 'Mögliche Karten']], cardView, (v) => { cardView = v; }),
+    giftList(),
     cardView === 'meine' ? viewMyCards() : viewOfferedCards(),
+    giftWishCard(),
   ];
+}
+
+// ---------------------------------------------------------------- Gutschein: Link verschicken, Beschenkte müssen nichts einlösen
+const giftUrl = (link, id) => `${new URL('../gutschein/', import.meta.url).href}#${link}${id ? `.${id}` : ''}`;
+function giftWishCard() {
+  if (!state.riders.length) return null;
+  return h('article', { class: 'card highlight', id: 'gift-card' },
+    h('div', { class: 'bonus' }, icon('gift'), 'Reitgutschein wünschen'),
+    h('p', null, 'Zum Geburtstag oder zu Weihnachten: Schick Oma, Opa oder Freunden einen Link. Sie suchen das Geschenk aus und bezahlen, ganz ohne App.'),
+    h('button', { class: 'primary block', type: 'button', onclick: giftDialog }, 'Gutschein-Link verschicken'));
+}
+// Offene und geschenkte Gutscheine der letzten 12 Monate
+function giftList() {
+  const list = state.account?.gifts || [];
+  if (!list.length) return null;
+  const line = (g) => h('div', { class: 'person' }, h('strong', null, `${g.giver} schenkt ${riderName(g.rider)}`), h('p', null, g.title),
+    g.status === 'offen' ? h('p', { class: 'small' }, 'Noch nicht bezahlt. Du kannst schon Termine buchen. Sobald Kim das Geld hat, werden sie damit bezahlt.')
+      : h('a', { href: giftUrl(g.link, g.id), target: '_blank', rel: 'noopener' }, 'Gutschein ansehen'));
+  const open = list.filter((g) => g.status === 'offen'); const done = list.filter((g) => g.status !== 'offen');
+  return h('article', { class: 'card compact' }, h('h2', null, 'Geschenke'), open.map(line),
+    done.length ? h('details', { open: !open.length }, h('summary', null, 'Schon bezahlt'), done.map(line)) : null);
+}
+function giftDialog() {
+  const who = h('select', { onchange: () => show() }, state.riders.map((r) => h('option', { value: r.id }, r.first_name)));
+  const box = h('div', { class: 'stack' });
+  async function show() {
+    const id = who.value;
+    clear(box, h('p', { class: 'small' }, 'Link wird geholt …'));
+    let url;
+    try { url = giftUrl(await rpc('family_gift_link', { p_token: token, p_rider: id })); } catch (e) { clear(box, h('p', { class: 'error' }, e.message)); return; }
+    if (who.value !== id) return;
+    const text = `Reitgutschein für ${riderName(id)}: Hier kannst du ganz einfach eine Reitstunde am Schlosshof verschenken.`;
+    clear(box,
+      h('a', { class: 'btn-link', href: `https://wa.me/?text=${encodeURIComponent(`${text} ${url}`)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Mit WhatsApp schicken'),
+      navigator.share ? h('button', { class: 'block', type: 'button', onclick: () => navigator.share({ title: 'Reitgutschein', text, url }).catch(() => {}) }, 'Anders schicken') : null,
+      h('button', { class: 'block', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(`${text} ${url}`); toast('Link kopiert.'); } catch { toast('Kopieren hat nicht geklappt. Bitte nimm einen anderen Knopf.'); } } }, 'Link kopieren'),
+      h('p', { class: 'small' }, `Wer den Link hat, sieht nur den Vornamen ${riderName(id)} und die Preise. Er gilt etwa ein halbes Jahr, und du kannst ihn an mehrere Leute schicken.`),
+      h('button', { class: 'small ghost', type: 'button', onclick: async (e) => {
+        const btn = e.currentTarget;
+        if (!(await confirmDialog('Link abschalten?', 'Dann kann niemand mehr über diesen Link etwas schenken. Schon bezahlte Gutscheine bleiben gültig.', 'Abschalten', true))) return;
+        if (await run(btn, async () => { await rpc('family_gift_link_off', { p_token: token, p_rider: id }); return true; }, 'Der Link gilt nicht mehr.')) btn.closest('dialog')?.close();
+      } }, 'Verschickten Link abschalten'));
+  }
+  openDialog({ title: 'Gutschein-Link verschicken', body: h('div', { class: 'stack' },
+    state.riders.length > 1 ? field('Für wen ist das Geschenk?', who) : h('p', null, `Ein Geschenk für ${state.riders[0].first_name}`), box),
+  actions: [{ label: 'Schließen', class: 'ghost' }] });
+  show();
 }
 
 function viewMyCards() {

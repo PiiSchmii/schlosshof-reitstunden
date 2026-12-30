@@ -115,7 +115,7 @@ function renderLogin(message) {
 // ---------------------------------------------------------------- Rahmen
 function taskCount() {
   const t = state.tasks;
-  return state.pending.length + t.last_minute_questions.length + openCases().length + attendanceSlots().length + reports().length
+  return state.pending.length + t.last_minute_questions.length + openCases().length + attendanceSlots().length + reports().length + gifts().length
     + t.requests.filter((r) => r.last_by === 'familie').length + t.redemptions.length + newCards().length + payCards().length
     + state.info.due.length + (movableHint() ? 1 : 0) + reviewDocs().length;
 }
@@ -189,6 +189,27 @@ function reportCard(r) {
     h('p', null, 'Ist das Geld bei PayPal angekommen?'),
     h('div', { class: 'two-buttons' }, h('button', { class: 'primary', type: 'button', onclick: answer(true) }, 'Ja'),
       h('button', { type: 'button', onclick: answer(false) }, 'Nein')));
+}
+
+// ---------------------------------------------------------------- Gutschein: jemand schenkt einem Kunden etwas
+const gifts = () => state.cust.gifts || [];
+function giftCard(g) {
+  const yes = (method) => async (e) => {
+    const res = await act(e.currentTarget, () => rpc('owner_gift_answer', { p_token: token, p_id: g.id, p_ok: true, p_method: method }), 'Bezahlt. Das Geschenk ist gutgeschrieben.');
+    if (res?.applied) toast(res.applied === 1 ? 'Bezahlt. Ein schon gebuchter Termin ist damit bezahlt.' : `Bezahlt. ${res.applied} schon gebuchte Termine sind damit bezahlt.`);
+  };
+  const no = async (e) => {
+    const btn = e.currentTarget;
+    if (!(await confirmDialog('Kein Geld bekommen?', `Der Gutschein von ${g.giver} wird abgelehnt und nichts gutgeschrieben. ${g.giver} sieht das beim Öffnen des Links. Wenn das Geld nur noch unterwegs ist, lass die Aufgabe einfach stehen.`, 'Ablehnen', true))) return;
+    act(btn, async () => { await rpc('owner_gift_answer', { p_token: token, p_id: g.id, p_ok: false }); return true; }, 'Gutschein abgelehnt.');
+  };
+  const btn = (m, label) => h('button', { class: g.method === m ? 'primary' : '', type: 'button', onclick: yes(m) }, label);
+  return h('article', { class: 'card compact' },
+    h('div', { class: 'spread' }, h('strong', null, `${g.giver} schenkt ${g.rider}`), h('strong', { class: 'price' }, fmt.euro(g.amount))),
+    h('p', null, g.title), h('p', { class: 'small' }, `Kunde: ${g.name} · ${fmt.when(g.at)}`),
+    h('p', null, g.method === 'paypal' ? 'Will mit PayPal bezahlen. Ist das Geld da?' : 'Will bar bezahlen. Hast du das Geld bekommen?'),
+    h('div', { class: 'two-buttons' }, g.method === 'paypal' ? [btn('paypal', 'Ja, PayPal'), btn('bar', 'Ja, bar')] : [btn('bar', 'Ja, bar'), btn('paypal', 'Ja, PayPal')]),
+    h('button', { class: 'small ghost', type: 'button', onclick: no }, 'Nein, ablehnen'));
 }
 
 // ---------------------------------------------------------------- Ganze Reitstunde auf einmal: wer war da, wer hat bezahlt?
@@ -418,6 +439,7 @@ function viewTasks() {
 
   if (state.pending.length) sections.push(section('Neue Anmeldungen', state.pending.map(pendingCard)));
   if (reports().length) sections.push(section('PayPal-Zahlung angekommen?', reports().map(reportCard)));
+  if (gifts().length) sections.push(section('Gutschein bezahlt?', gifts().map(giftCard)));
   if (payCards().length) sections.push(section('Wurde bezahlt?', payCards().map(payTaskCard)));
   if (state.info.due.length) sections.push(section('Serie endet: weiterführen?', state.info.due.map(dueCard)));
   if (newCards().length) sections.push(section('Kartenanfragen', newCards().map(newCardCard)));

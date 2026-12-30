@@ -69,6 +69,10 @@ const MESSAGES = {
   BETRAG_GEAENDERT: 'Der Betrag hat sich gerade geändert. Bitte schließe das Fenster und lade die Seite neu.',
   PERSON_SCHON_DA: 'Diese Person ist schon in deinem Konto.',
   ZU_VIELE_PERSONEN: 'Mehr Personen gehen in einem Konto nicht. Bitte sag Kim Bescheid.',
+  GUTSCHEIN_UNGUELTIG: 'Dieser Gutschein-Link gilt nicht mehr.',
+  GUTSCHEIN_AUSWAHL: 'Dieses Geschenk gibt es gerade nicht mehr. Bitte lade die Seite neu.',
+  GUTSCHEIN_ZU_VIELE: 'Hier sind schon mehrere Gutscheine noch nicht bezahlt. Bitte melde dich bei Kim.',
+  GEBER_FEHLT: 'Bitte trag deinen Namen ein (2 bis 40 Zeichen).',
   AKTION_UNGUELTIG: 'Das hat nicht geklappt. Bitte lade die Seite neu.',
 };
 
