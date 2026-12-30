@@ -64,6 +64,16 @@ const MESSAGES = {
   FOTO_UNGUELTIG: 'Dieses Foto konnte nicht gespeichert werden. Bitte mach ein neues.',
   ZU_VIELE_FOTOS: 'Mehr als 6 Fotos je Unterschrift gehen nicht.',
   PAYPAL_UNGUELTIG: 'Bitte nur deinen PayPal.Me-Namen oder den Link paypal.me/DeinName eintragen.',
+  SCHON_GEMELDET: 'Diese Zahlung hast du schon gemeldet. Kim schaut nach.',
+  BETRAG_GEAENDERT: 'Der Betrag hat sich gerade geändert. Bitte schließe das Fenster und lade die Seite neu.',
+  PERSON_SCHON_DA: 'Diese Person ist schon in deinem Konto.',
+  ZU_VIELE_PERSONEN: 'Mehr Personen gehen in einem Konto nicht. Bitte sag Kim Bescheid.',
+  FASSUNG_NEU: 'Es gibt gerade eine neue Fassung. Bitte schließe das Fenster und lies den neuen Text.',
+  FASSUNG_AENDERN: 'Dieser Text wurde schon unterschrieben. Bitte gib der geänderten Fassung einen neuen Namen, z. B. „Version 2“.',
+  NAME_FEHLT: 'Bitte Vor- und Nachnamen eintragen.',
+  UNTERSCHRIFT_FEHLT: 'Bitte unterschreibe mit dem Finger im weißen Feld.',
+  SCHON_UNTERSCHRIEBEN: 'Das ist schon unterschrieben.',
+  TEXT_ZU_LANG: 'Der Text ist zu lang (höchstens 30.000 Zeichen).',
   AKTION_UNGUELTIG: 'Das hat nicht geklappt. Bitte lade die Seite neu.',
 };
 

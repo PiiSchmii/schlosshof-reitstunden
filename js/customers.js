@@ -216,7 +216,10 @@ export function announceDocs() {
   });
 }
 
-function docTypeDialog(d) {
+async function docTypeDialog(d) {
+  let old = '';
+  if (d?.has_text) { try { old = (await call('owner_doc_text', { p_id: d.id })) || ''; } catch (e) { toast(e.message); return; } }
+  const text = h('textarea', { rows: 8, maxlength: 30000, value: old, placeholder: 'Den fertigen Text hier einfügen' });
   const name = h('input', { maxlength: 60, value: d?.name || '', placeholder: 'z. B. Reitordnung' });
   const ver = h('input', { maxlength: 40, value: d?.version || 'Version 1', placeholder: 'z. B. Stand 01/2027' });
   const months = h('select', null, [12, 24, 36, 60].concat(d && ![12, 24, 36, 60].includes(d.renew_months) ? [d.renew_months] : []).map((m) => h('option', { value: m, selected: m === (d?.renew_months || 24) }, m % 12 ? `${m} Monaten` : n1(m / 12, 'Jahr', 'Jahren'))));
@@ -224,11 +227,12 @@ function docTypeDialog(d) {
   openDialog({
     title: d ? 'Unterlage bearbeiten' : 'Unterlage anlegen',
     body: h('div', { class: 'form-grid' }, field('Name', name), field('Aktuelle Fassung', ver, 'Änderst du die Fassung, müssen alle neu unterschreiben.'), field('Erneuern nach', months),
+      field('Text zum Unterschreiben in der Kunden-App', text, 'Ist hier ein Text drin, lesen und unterschreiben ihn die Kunden direkt am Handy. Ohne Text bleibt es bei Papier und Foto.'),
       d ? h('label', { class: 'check' }, active, 'Wird gebraucht (sonst fragt die App nicht danach)') : null),
     actions: [{ label: 'Abbrechen', class: 'ghost' }, { label: 'Speichern', class: 'primary', onClick: async () => {
       if (!name.value.trim() || !ver.value.trim()) throw new Error('Bitte Name und Fassung eintragen.');
       if (d && ver.value.trim() !== d.version && !(await confirmDialog('Neue Fassung', `Ab jetzt gilt „${ver.value.trim()}“. Alle Unterschriften unter „${d.version}“ werden als alt angezeigt.`, 'Neue Fassung speichern'))) return false;
-      await call('owner_save_doc_type', { p_id: d ? d.id : null, p_name: name.value, p_version: ver.value, p_renew_months: Number(months.value), p_active: active.checked });
+      await call('owner_save_doc_type', { p_id: d ? d.id : null, p_name: name.value, p_version: ver.value, p_renew_months: Number(months.value), p_active: active.checked, p_body: text.value });
       toast('Gespeichert.'); ctx.load(); return true;
     } }],
   });
@@ -285,6 +289,19 @@ function signDialog(r, d) {
   });
 }
 
+async function onlineSignDialog(s, title) {
+  let x;
+  try { x = await call('owner_doc_sign', { p_signature: s.id }); } catch (e) { toast(e.message); return; }
+  if (!x) { toast('Diese Unterschrift gibt es nicht mehr.'); return; }
+  openDialog({
+    title,
+    body: h('div', { class: 'stack' }, h('p', null, h('strong', null, x.name), h('br'), h('span', { class: 'small' }, `${fmt.day(x.at)}, ${fmt.time(x.at)} Uhr · ${x.version}`)),
+      h('img', { class: 'sign-img', src: `data:image/png;base64,${x.image}`, alt: `Unterschrift von ${x.name}` }),
+      h('strong', null, 'Dieser Text wurde unterschrieben:'), h('div', { class: 'doc-text' }, x.body)),
+    actions: [{ label: 'Schließen', class: 'primary' }],
+  });
+}
+
 async function photosDialog(s, title) {
   let list;
   try { list = await call('owner_doc_photos', { p_signature: s.id }); } catch (e) { toast(e.message); return; }
@@ -305,7 +322,8 @@ function docRows(f) {
       h('div', { class: 'spread' }, h('span', null, d.name), h('button', { class: 'small', type: 'button', onclick: () => signDialog(r, d) }, st.s ? 'Erneuern' : 'Eintragen')),
       h('span', { class: `pay-badge ${st.cls}` }, st.text),
       all.map((s) => h('div', { class: 'row small' }, `${date(s.signed_on)} · ${s.version}`,
-        s.photos ? h('button', { class: 'small ghost', type: 'button', onclick: () => photosDialog(s, `${d.name} – ${r.first_name}`) }, `Foto ansehen${s.photos > 1 ? ` (${s.photos})` : ''}`) : ' · ohne Foto',
+        s.signer ? h('button', { class: 'small ghost', type: 'button', onclick: () => onlineSignDialog(s, `${d.name} – ${r.first_name}`) }, 'In der App unterschrieben, ansehen')
+          : s.photos ? h('button', { class: 'small ghost', type: 'button', onclick: () => photosDialog(s, `${d.name} – ${r.first_name}`) }, `Foto ansehen${s.photos > 1 ? ` (${s.photos})` : ''}`) : ' · ohne Foto',
         h('button', { class: 'small ghost', type: 'button', onclick: async (e) => {
           const btn = e.currentTarget;
           if (!(await confirmDialog('Unterschrift löschen', `${d.name} von ${r.first_name} vom ${date(s.signed_on)}${s.photos ? ' mit Foto' : ''} endgültig löschen?`, 'Löschen', true))) return;
@@ -411,9 +429,9 @@ function customerPage(f) {
 
 // ---------------------------------------------------------------- Einstellungen: Unterlagen, Kassenbuch
 export function docSettings() {
-  return [h('p', { class: 'small muted' }, 'Diese Unterlagen soll jeder Reiter unterschreiben. Die Unterschrift trägst du beim Kunden ein.'),
+  return [h('p', { class: 'small muted' }, 'Diese Unterlagen soll jeder Reiter unterschreiben. Ist ein Text hinterlegt, unterschreiben die Kunden direkt in ihrer App. Sonst trägst du die Unterschrift beim Kunden ein.'),
     cust().doc_types.map((d) => h('article', { class: d.active ? 'card compact' : 'card compact cancelled' }, h('div', { class: 'spread' },
-      h('div', null, h('strong', null, d.name), h('p', { class: 'small' }, `${d.version} · erneuern nach ${d.renew_months % 12 ? `${d.renew_months} Monaten` : n1(d.renew_months / 12, 'Jahr', 'Jahren')}${d.active ? '' : ' · wird nicht gebraucht'}`)),
+      h('div', null, h('strong', null, d.name), h('p', { class: 'small' }, `${d.version} · erneuern nach ${d.renew_months % 12 ? `${d.renew_months} Monaten` : n1(d.renew_months / 12, 'Jahr', 'Jahren')}${d.active ? (d.has_text ? ' · unterschreiben in der App' : ' · nur auf Papier') : ' · wird nicht gebraucht'}`)),
       h('button', { class: 'small ghost', type: 'button', onclick: () => docTypeDialog(d) }, 'Bearbeiten')))),
     h('button', { class: 'primary', type: 'button', onclick: () => docTypeDialog() }, 'Unterlage anlegen')];
 }
@@ -423,7 +441,8 @@ function paypalCard() {
   const inp = h('input', { maxlength: 80, autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', value: cust().paypal || '', placeholder: 'z. B. paypal.me/DeinName' });
   return h('article', { class: 'card compact' }, h('strong', null, 'PayPal-Knopf für Kunden'),
     h('p', { class: 'small' }, cust().paypal ? 'Eingeschaltet. Kunden öffnen PayPal mit einem Tipp, der Betrag steht schon drin.' : 'Trag deinen PayPal.Me-Link ein. Kunden öffnen PayPal dann mit einem Tipp, der Betrag steht schon drin.'),
-    field('Dein PayPal.Me-Link', inp, 'Leer lassen, wenn du keinen Knopf möchtest.'),
+    field('Dein PayPal.Me-Link', inp, 'Nur den Link paypal.me/DeinName, keine E-Mail-Adresse und kein Passwort. Leer lassen, wenn du keinen Knopf möchtest.'),
+    h('p', { class: 'small' }, 'Angemeldete Kunden sehen diesen Link. Hat jemand bezahlt, bekommst du eine Aufgabe und bestätigst, ob das Geld da ist.'),
     h('div', { class: 'row' }, h('button', { class: 'small', type: 'button', onclick: async (e) => { if (await run(e.currentTarget, async () => { await call('owner_save_paypal', { p_name: inp.value }); return true; }, 'Gespeichert.')) ctx.load(); } }, 'Speichern'),
       cust().paypal ? h('a', { class: 'small', href: `https://paypal.me/${encodeURIComponent(cust().paypal)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Link prüfen') : null));
 }

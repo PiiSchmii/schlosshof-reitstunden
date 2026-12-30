@@ -6,6 +6,8 @@ import {
 } from './ui.js';
 import { pushControls, canOfferPush } from './push.js';
 import { calendarView, dayList, savedView, saveView, startOfDay, FREE_LEGEND } from './calendar.js';
+import { saveToCalendar } from './ics.js';
+import { signDialog } from './sign.js';
 
 let root;
 let token = null;
@@ -39,7 +41,7 @@ async function load() {
   try {
     state = await rpc('family_state', { p_token: token });
     render();
-    if (!state.pending) { announceCancel(); announcePriority(); announceFreed(); }
+    if (!state.pending) { announceReady(); announceCancel(); announcePriority(); announceFreed(); }
   } catch (e) {
     if (!state && token) clear(root, h('div', { class: 'loading' }, h('p', null, e.message)));
     else if (token) toast(e.message);
@@ -247,9 +249,11 @@ function viewAccount() {
         state.riders.length
           ? h('ul', { class: 'plain' }, state.riders.map((r) => h('li', null, h('strong', null, r.first_name), r.age != null ? ` · ${r.age} Jahre` : '')))
           : h('p', null, 'Noch niemand eingetragen.')),
+      h('button', { class: 'primary block', type: 'button', onclick: addPersonDialog }, 'Person hinzufügen'),
       h('button', { class: 'block', type: 'button', onclick: renameDialog }, 'Name ändern'),
-      h('p', { class: 'small' }, 'Kommt eine Person dazu, reitet jemand nicht mehr mit oder stimmt das Alter nicht? Dann sag bitte Kim Bescheid.')),
+      h('p', { class: 'small' }, 'Reitet jemand nicht mehr mit oder stimmt das Alter nicht? Dann sag bitte Kim Bescheid.')),
     moneyCard(),
+    docsCard(),
     h('article', { class: 'card', id: 'push-card' },
       h('h2', null, 'Mitteilungen aufs Handy'), familyPush()),
     h('article', { class: 'card' },
@@ -264,20 +268,49 @@ function viewAccount() {
 // ---------------------------------------------------------------- Nächste Reitstunde: was mitbringen?
 const nextLesson = () => state.account?.next || null;
 const dayText = (day) => fmt.short(`${day}T12:00:00`);
-// Öffnet PayPal mit dem Betrag. Der Name kommt aus Kims Einstellungen und ist in der Datenbank geprüft.
-function paypalButton(amount) {
+// PayPal: Seite mit dem Betrag öffnen, danach meldet der Kunde die Zahlung und Kim bestätigt den Eingang.
+// Der PayPal-Name kommt aus Kims Einstellungen und ist in der Datenbank geprüft. An PayPal geht nur der Betrag.
+const reported = (id) => (state.account?.reported || []).includes(id);
+const openItems = () => (state.account?.open || []).filter((x) => !x.reported);
+const sumOf = (list) => Math.round(list.reduce((a, x) => a + Number(x.amount), 0) * 100) / 100;
+// Alles, was für den nächsten Reittag zu bezahlen ist
+const nextItems = (n) => [...openItems(), ...n.lessons.filter((l) => Number(l.amount) > 0).map((l) => ({ ...l, kind: 'stunde' }))];
+function paypalButton(items) {
+  const total = sumOf(items);
+  if (!(total > 0)) return null;
+  return h('button', { class: state.account?.paypal ? 'primary block' : 'small', type: 'button', onclick: () => paypalDialog(items, total) },
+    state.account?.paypal ? `${fmt.euro(total)} mit PayPal bezahlen` : 'Schon mit PayPal bezahlt?');
+}
+function paypalDialog(items, total) {
   const name = state.account?.paypal;
-  if (!name || !(amount > 0)) return null;
-  return h('a', { class: 'btn-link', href: `https://paypal.me/${encodeURIComponent(name)}/${amount.toFixed(2)}EUR`, target: '_blank', rel: 'noopener noreferrer' }, `${fmt.euro(amount)} mit PayPal bezahlen`);
+  openDialog({
+    title: 'Mit PayPal bezahlen',
+    body: h('div', { class: 'stack' },
+      h('p', { class: 'bring' }, 'Betrag: ', h('strong', null, fmt.euro(total))),
+      name ? [h('p', null, h('strong', null, '1. '), 'Öffne PayPal und bezahle dort. Der Betrag steht schon drin.'),
+        h('a', { class: 'btn-link', href: `https://paypal.me/${encodeURIComponent(name)}/${total.toFixed(2)}EUR`, target: '_blank', rel: 'noopener noreferrer' }, 'PayPal öffnen'),
+        h('p', null, h('strong', null, '2. '), 'Komm danach hierher zurück und tippe auf „Ich habe bezahlt“. Kim schaut dann nach, ob das Geld da ist.'),
+        h('p', { class: 'small' }, 'Bei PayPal gelten die Regeln von PayPal. Von uns bekommt PayPal nur den Betrag.')]
+        : h('p', null, 'Hast du Kim das Geld schon mit PayPal geschickt? Dann tippe auf „Ich habe bezahlt“. Kim schaut nach, ob es da ist.')),
+    actions: [
+      { label: 'Noch nicht', class: 'ghost' },
+      { label: 'Ich habe bezahlt', class: 'primary', onClick: async () => {
+        const ids = (k) => items.filter((x) => x.kind === k).map((x) => x.id);
+        await rpc('family_report_paypal', { p_token: token, p_bookings: ids('stunde'), p_cards: ids('karte'), p_total: total });
+        toast('Danke! Kim schaut nach, ob das Geld da ist.'); load();
+      } },
+    ],
+  });
 }
 function bringBlock(n) {
   const total = Number(n.total);
+  if (!total && Number(n.checking) > 0) return h('p', { class: 'result' }, h('strong', null, 'Danke für deine PayPal-Zahlung!'), ` Kim schaut nach, ob ${fmt.euro(n.checking)} angekommen sind. Du musst kein Geld mitbringen.`);
   if (!total) return h('p', { class: 'result' }, h('strong', null, 'Schon alles bezahlt.'), ' Du musst kein Geld mitbringen.');
   const today = total - Number(n.open);
   return [
-    h('p', { class: 'bring' }, 'Bitte bring mit: ', h('strong', null, fmt.euro(total))),
+    h('p', { class: 'bring' }, 'Bitte denk an den Betrag: ', h('strong', null, fmt.euro(total))),
     Number(n.open) > 0 ? h('p', { class: 'small' }, `${today > 0 ? `${fmt.euro(today)} für die Reitstunde und ` : ''}${fmt.euro(n.open)}, die noch offen sind. Genaueres steht unter „Konto“.`) : null,
-    h('p', { class: 'small' }, 'Am liebsten passend. Du kannst auch gern mit PayPal bezahlen.'), paypalButton(total)];
+    h('p', { class: 'small' }, 'Am liebsten passend. Du kannst auch gern mit PayPal bezahlen.'), paypalButton(nextItems(n))];
 }
 const lessonLines = (n) => n.lessons.map((l) => h('p', null, h('strong', null, `${relDay(l.at)}, ${fmt.time(l.at)} Uhr`), h('br'), `${l.rider} · ${l.title}`));
 
@@ -306,15 +339,75 @@ function nextCard() {
       h('span', { class: Number(n.total) ? 'pill warn' : 'pill free' }, Number(n.total) ? `${fmt.euro(n.total)} mitbringen` : 'Schon bezahlt')));
 }
 // Direkt nach dem Buchen: was wurde gebucht und wie viel Geld wird gebraucht?
-function bookedDialog(title, lines) {
+function bookedDialog(title, lines, slotIds = []) {
   const n = nextLesson();
+  const fresh = (state.bookings || []).filter((b) => slotIds.includes(b.slot_id) && firm(b));
   return openDialog({
     title,
-    body: h('div', { class: 'stack' }, lines,
-      n ? [h('h3', null, `Zu deiner nächsten Reitstunde am ${dayText(n.day)}`), bringBlock(n)] : null),
+    body: h('div', { class: 'stack' }, h('p', null, h('strong', null, 'Super, ich freue mich!')), lines,
+      n ? [h('h3', null, `Zu deiner nächsten Reitstunde am ${dayText(n.day)}`), bringBlock(n)] : null,
+      calendarButton(fresh)),
     actions: [{ label: 'Alles klar', class: 'primary' }],
   });
 }
+
+// ---------------------------------------------------------------- In den Handy-Kalender
+const waiting = (c) => !!c && !c.confirmed && !c.paid && !c.prepaid; // Karte angefragt, Kim hat sie noch nicht freigeschaltet
+const firm = (b) => b.is_future && b.status === 'aktiv' && !waiting(cardOfBooking(b.id));
+function calendarButton(list) {
+  if (!list.length) return null;
+  return h('button', { class: 'small', type: 'button', onclick: () => {
+    saveToCalendar(list.map((b) => ({ id: b.id, start: b.starts_at, end: b.ends_at, title: `Reitstunde ${b.rider_name}` })));
+    toast('Öffne jetzt die Datei „reitstunden.ics“, dann übernimmt sie dein Kalender.');
+  } }, list.length > 1 ? `Alle ${list.length} in meinen Handy-Kalender` : 'In meinen Handy-Kalender');
+}
+
+// ---------------------------------------------------------------- Unterlagen unterschreiben
+const docList = () => {
+  const m = new Map();
+  (state.docs || []).forEach((d) => { if (!m.has(d.type)) m.set(d.type, { type: d.type, name: d.name, rows: [] }); m.get(d.type).rows.push(d); });
+  return [...m.values()].map((d) => ({ ...d, open: d.rows.filter((r) => !r.ok) }));
+};
+const signNow = (d) => signDialog({ token, doc: d, people: state.riders.filter((r) => d.open.some((x) => x.rider === r.id)).map((r) => ({ ...r })), onDone: load });
+function docsCard() {
+  const list = docList();
+  if (!list.length) return null;
+  return h('article', { class: 'card', id: 'docs-card' }, h('h2', null, 'Unterlagen'),
+    list.map((d) => h('div', { class: 'person' }, h('strong', null, d.name),
+      d.rows.map((r) => h('div', { class: 'spread small' }, h('span', null, riderName(r.rider)),
+        h('span', { class: `pay-badge ${r.ok ? 'yes' : 'no'}` }, r.ok ? `Unterschrieben am ${fmt.short(`${r.signed_on}T12:00:00`)}` : r.signed_on ? 'Bitte neu unterschreiben' : 'Fehlt noch'))),
+      d.open.length ? h('button', { class: 'primary block', type: 'button', onclick: () => signNow(d) }, 'Lesen und unterschreiben') : null)));
+}
+function docsHint() {
+  const list = docList().filter((d) => d.open.length);
+  if (!list.length) return null;
+  return h('article', { class: 'card compact' }, h('strong', null, 'Bitte noch unterschreiben'),
+    h('p', { class: 'small' }, list.map((d) => d.name).join(', ')),
+    h('button', { class: 'primary small', type: 'button', onclick: () => { tab = 'konto'; render(); document.querySelector('#docs-card')?.scrollIntoView({ block: 'start' }); } }, 'Jetzt ansehen'));
+}
+
+// ---------------------------------------------------------------- Karte freigeschaltet: deutlich zeigen und gleich zum Buchen führen
+const READY_KEY = 'schlosshof.cardReady';
+const datesText = (n) => (n === 1 ? 'deinen Termin' : `deine ${n} Termine`);
+function announceReady() {
+  if (document.querySelector('dialog[open]')) return;
+  const seen = JSON.parse(localStorage.getItem(READY_KEY) || '[]');
+  const c = cards().find((x) => !x.prepaid && x.confirmed && x.confirmed_at && Date.now() - new Date(x.confirmed_at) < 14 * 864e5 && !seen.includes(x.id));
+  if (!c) return;
+  localStorage.setItem(READY_KEY, JSON.stringify([...seen, c.id].slice(-50)));
+  const n = c.summary.available;
+  openDialog({
+    title: `Super, deine ${c.label} ist freigeschaltet!`,
+    body: h('div', { class: 'stack' }, h('p', null, `Für ${riderName(c.rider_id)}.`),
+      h('p', { class: 'result' }, h('strong', null, n ? `Buche am besten noch heute ${datesText(n)}.` : 'Deine Termine sind jetzt fest gebucht.')),
+      n ? h('p', { class: 'small' }, 'So hast du deine Wunschzeiten sicher. Du kannst auch schon buchen, wenn die Karte noch nicht bezahlt ist.') : null),
+    actions: n ? [{ label: 'Später', class: 'ghost' }, { label: 'Termine buchen', class: 'primary', onClick: () => { setTimeout(() => bookWithCardFlow(c), 0); } }] : [{ label: 'Alles klar', class: 'primary' }],
+  });
+}
+// Bleibt bei den Terminen stehen, bis der erste Termin gebucht ist
+const readyCards = () => cards().filter((c) => !c.prepaid && c.confirmed && c.summary.available > 0 && c.summary.available === c.summary.total).map((c) => h('article', { class: 'card highlight' },
+  h('h3', null, `Deine ${c.label} ist freigeschaltet`), h('p', null, `Buche am besten gleich ${datesText(c.summary.available)} für ${riderName(c.rider_id)}.`),
+  h('button', { class: 'primary block', type: 'button', onclick: () => bookWithCardFlow(c) }, 'Termine buchen')));
 
 // Was ist offen, was ist im Voraus bezahlt, was wurde schon bezahlt
 const PAY_WHY = { zu_spaet: 'zu spät abgesagt', nicht_da: 'nicht gekommen' };
@@ -322,14 +415,17 @@ const PAY_HOW = { bar: 'bar', paypal: 'PayPal' };
 function moneyCard() {
   const a = state.account;
   if (!a) return null;
-  const open = a.open.reduce((n, x) => n + Number(x.amount), 0);
+  const items = openItems(); const open = sumOf(items);
+  const checking = (a.reports || []).filter((r) => r.status === 'offen'); const missing = (a.reports || []).filter((r) => r.status === 'nicht_da');
   const ahead = cards().filter((c) => c.paid && c.summary.available > 0);
   const line = (left, right, sub) => h('div', { class: 'person' }, h('div', { class: 'spread' }, h('span', null, left), h('strong', { class: 'price' }, right)), sub ? h('span', { class: 'small' }, sub) : null);
   return h('article', { class: 'card', id: 'money-card' },
-    h('h2', null, 'Bezahlen'),
-    h('p', { class: open ? 'result pay-due' : 'result' }, h('strong', null, open ? `Noch zu bezahlen: ${fmt.euro(open)}` : 'Alles bezahlt.')),
-    paypalButton(open),
-    a.open.map((x) => line(`${x.rider}: ${x.title}`, fmt.euro(x.amount), x.kind === 'karte' ? 'Karte' : `${fmt.when(x.at)}${PAY_WHY[x.reason] ? ` · ${PAY_WHY[x.reason]}` : ''}`)),
+    h('h2', null, open ? 'Noch offene Beträge' : 'Deine Zahlungen'),
+    missing.map((r) => h('p', { class: 'result pay-due' }, `Kim hat deine PayPal-Zahlung über ${fmt.euro(r.amount)} vom ${fmt.short(r.at)} noch nicht gefunden. Bitte schau noch einmal nach.`)),
+    checking.map((r) => h('p', { class: 'result' }, h('strong', null, `${fmt.euro(r.amount)} mit PayPal gemeldet.`), ' Kim schaut nach, ob das Geld da ist.')),
+    open || !checking.length ? h('p', { class: open ? 'result pay-due' : 'result' }, h('strong', null, open ? `Bitte bezahle noch: ${fmt.euro(open)}` : 'Alles bezahlt. Danke!')) : null,
+    paypalButton(items),
+    items.map((x) => line(`${x.rider}: ${x.title}`, fmt.euro(x.amount), x.kind === 'karte' ? 'Karte' : `${fmt.when(x.at)}${PAY_WHY[x.reason] ? ` · ${PAY_WHY[x.reason]}` : ''}`)),
     ahead.length ? [h('h3', null, 'Schon im Voraus bezahlt'), ahead.map((c) => line(`${riderName(c.rider_id)}: ${c.label}`, `noch ${c.summary.available} frei`))] : null,
     a.payments.length ? h('details', null, h('summary', null, 'Das hast du schon bezahlt'),
       a.payments.map((p) => line(p.title, fmt.euro(p.amount), `${fmt.day(p.at)}${PAY_HOW[p.method] ? ` · ${PAY_HOW[p.method]}` : ''}`))) : null);
@@ -344,7 +440,7 @@ function statsCard() {
     row('Genommen', s.taken), row('Rechtzeitig storniert', s.ontime), row('Zu spät storniert oder nicht gekommen', s.late));
 }
 
-const familyPush = () => pushControls({ role: 'family', token, hint: 'Du bekommst am Tag vorher eine Erinnerung an deine Reitstunde mit dem Betrag. Außerdem eine Mitteilung, wenn Kim auf eine Stornierung oder einen Terminwunsch antwortet, eine Stunde absagt oder verschiebt, deine Karte als bezahlt einträgt oder wenn du neue Termine zuerst buchen darfst.' });
+const familyPush = () => pushControls({ role: 'family', token, hint: 'Du bekommst am Tag vorher eine Erinnerung an deine Reitstunde mit dem Betrag. Außerdem eine Mitteilung, wenn Kim auf eine Stornierung oder einen Terminwunsch antwortet, eine Stunde absagt oder verschiebt, deine Karte freischaltet oder wenn du neue Termine zuerst buchen darfst.' });
 
 // Einmaliger Hinweis bei den Terminen, bis eingeschaltet oder weggetippt
 const PUSH_HINT_KEY = 'schlosshof.pushHint';
@@ -359,6 +455,21 @@ function pushHint() {
       h('button', { class: 'ghost small', type: 'button', onclick: () => { done(); render(); } }, 'Nicht jetzt')));
 }
 
+function addPersonDialog() {
+  const y = new Date().getFullYear();
+  const first = h('input', { autocomplete: 'off', maxlength: 40 });
+  const year = h('input', { type: 'number', inputmode: 'numeric', min: y - 99, max: y, placeholder: `z. B. ${y - 10}` });
+  openDialog({
+    title: 'Person hinzufügen',
+    body: h('div', { class: 'form-grid' }, h('p', null, 'Zum Beispiel ein Geschwisterkind. Du kannst danach gleich Stunden für diese Person buchen.'),
+      field('Vorname', first), field('Geburtsjahr', year), h('p', { class: 'small' }, 'Kim bekommt eine Nachricht, dass jemand dazugekommen ist.')),
+    actions: [{ label: 'Abbrechen', class: 'ghost' }, { label: 'Hinzufügen', class: 'primary', onClick: async () => {
+      await rpc('family_add_rider', { p_token: token, p_first_name: first.value, p_birth_year: Number(year.value) || null });
+      toast(`${first.value.trim()} ist jetzt dabei.`); load();
+    } }],
+  });
+}
+
 function renameDialog() {
   const famName = h('input', { autocomplete: 'off', maxlength: 60, value: state.family.name });
   const people = state.riders.map((r) => ({ id: r.id, input: h('input', { autocomplete: 'off', maxlength: 40, value: r.first_name }) }));
@@ -368,7 +479,7 @@ function renameDialog() {
       field('Nachname', famName),
       people.map((p, i) => field(people.length > 1 ? `Vorname (Person ${i + 1})` : 'Vorname', p.input)),
       h('p', { class: 'small' }, 'Buchungen und Karten bleiben erhalten. Dein Code bleibt gleich – beim nächsten Anmelden gilt der neue Name.'),
-      h('p', { class: 'small' }, 'Kommt eine Person dazu oder reitet jemand nicht mehr mit? Dann sag bitte Kim Bescheid.')),
+      h('p', { class: 'small' }, 'Reitet jemand nicht mehr mit? Dann sag bitte Kim Bescheid.')),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
       {
@@ -488,7 +599,7 @@ function planDialog({ typeId, slot, card, riderId, product }) {
   const sum = h('div', { class: 'stack' });
   const note = h('p', { class: 'small' });
   const upd = () => {
-    note.textContent = !card || need() ? 'Kim bestätigt deine Karte noch. Deine Termine sind ab jetzt für dich reserviert. Bezahlt wird bei Kim, bar oder mit PayPal.' : 'Die Plätze sind sofort fest für dich gebucht.';
+    note.textContent = !card || need() ? 'Kim schaltet deine Karte noch frei. Deine Termine sind ab jetzt für dich reserviert. Bezahlt wird bei Kim, bar oder mit PayPal.' : waiting(card) ? 'Die Plätze sind für dich reserviert, bis Kim deine Karte freischaltet.' : 'Die Plätze sind sofort fest für dich gebucht.';
     counter.textContent = `${chosen.size} von ${max()} Terminen gewählt`;
     const n = need(); const r = round();
     const left = avail + n * (p()?.lessons || 0) - chosen.size;
@@ -533,14 +644,14 @@ function planDialog({ typeId, slot, card, riderId, product }) {
       counter, list, more, sum, note),
     actions: [
       { label: 'Abbrechen', class: 'ghost' },
-      { label: card ? 'Fest buchen' : 'Karte anfragen', class: 'primary', onClick: async () => {
+      { label: waiting(card) ? 'Reservieren' : card ? 'Fest buchen' : 'Karte anfragen', class: 'primary', onClick: async () => {
         if (!chosen.size) throw new Error('Bitte mindestens einen Termin wählen.');
         const n = need(); const r = round();
         const res = await rpc('family_book_series', {
           p_token: token, p_rider: rider.value, p_slots: [...chosen], p_card: card ? card.id : null, p_product: n ? prod.value : null,
           p_round: n && r ? r.id : null, p_total: Math.round(n * priceOf() * 100) / 100,
         });
-        booked = res.booked; asked = n > 0;
+        booked = res.booked; asked = n > 0 || waiting(card);
       } },
     ],
   }).then(async () => {
@@ -548,8 +659,8 @@ function planDialog({ typeId, slot, card, riderId, product }) {
     await load();
     const dates = (state.slots || []).filter((s) => chosen.has(s.id)).map((s) => fmt.when(s.starts_at));
     bookedDialog(asked ? 'Karte angefragt!' : booked === 1 ? 'Termin gebucht!' : `${booked} Termine gebucht!`, [
-      asked ? h('p', null, `Kim bestätigt deine Karte noch. ${booked === 1 ? 'Dieser Termin ist' : 'Diese Termine sind'} für dich reserviert:`) : null,
-      h('ul', { class: 'plain small' }, dates.map((d) => h('li', null, d)))]);
+      asked ? h('p', null, `Kim schaltet deine Karte noch frei. ${booked === 1 ? 'Dieser Termin ist' : 'Diese Termine sind'} für dich reserviert:`) : null,
+      h('ul', { class: 'plain small' }, dates.map((d) => h('li', null, d)))], [...chosen]);
   });
 }
 
@@ -568,7 +679,7 @@ function courseDialog(slot) {
     upd();
   };
   rider.addEventListener('change', draw); draw();
-  let booked = 0;
+  let booked = 0; let days = [];
   openDialog({
     title: 'Kurs buchen',
     body: h('div', { class: 'form-grid' }, h('p', null, slot.type_label),
@@ -579,12 +690,12 @@ function courseDialog(slot) {
       if (!d.length) throw new Error('Bitte mindestens einen Tag wählen.');
       const res = await rpc('family_book_series', { p_token: token, p_rider: rider.value, p_slots: d.map((s) => s.id), p_card: null, p_product: null, p_round: null,
         p_total: Math.round(d.reduce((a, s) => a + Number(s.price_euro || 0), 0) * 100) / 100 });
-      booked = res.booked;
+      booked = res.booked; days = d.map((s) => s.id);
     } }],
   }).then(async () => {
     if (!booked) return;
     await load();
-    bookedDialog(booked === 1 ? 'Tag gebucht!' : `${booked} Tage gebucht!`, h('p', null, `${slot.type_label}. Du bezahlst jeden Tag einzeln.`));
+    bookedDialog(booked === 1 ? 'Tag gebucht!' : `${booked} Tage gebucht!`, h('p', null, `${slot.type_label}. Du bezahlst jeden Tag einzeln.`), days);
   });
 }
 
@@ -614,24 +725,62 @@ function announceFreed() {
 const CAL_KEY = 'schlosshof.family.calView';
 const cal = { view: savedView(CAL_KEY, 'monat'), cursor: startOfDay(new Date()), selected: startOfDay(new Date()) };
 
+// Offene Terminwünsche (und frisch abgelehnte) an den gewünschten Tagen
+function wishItems() {
+  return (state.requests || []).flatMap((r) => {
+    const open = r.status === 'offen'; const rejected = r.status === 'abgelehnt' && r.closed_by !== 'familie';
+    if (!open && !rejected) return [];
+    return (last(r.proposals)?.options || []).filter((o) => new Date(o) > new Date()).map((o, i) => ({
+      id: `w-${r.id}-${i}`, start: o, end: new Date(new Date(o).getTime() + r.duration_min * 6e4).toISOString(), kind: 'wish', ref: r,
+      title: open ? 'Angefragt' : 'Abgelehnt', color: open ? 'wish' : 'off',
+    }));
+  });
+}
+// Noch nicht freigeschaltete Karte: die Termine sind erst angefragt
+const onlyAsked = (slotId) => {
+  const mine = (state.bookings || []).filter((b) => b.slot_id === slotId && b.status !== 'storniert');
+  return mine.length > 0 && mine.every((b) => waiting(cardOfBooking(b.id)));
+};
+
 function calItems() {
   const slots = state.slots || [];
   const ids = new Set(slots.map((s) => s.id));
   const items = slots.map((s) => ({
     id: s.id, start: s.starts_at, end: s.ends_at, kind: 'slot', ref: s,
     title: s.type_label,
-    color: (s.my_rider_ids || []).length ? 'mine' : (s.free > 0 && s.bookable ? 'free' : 'full'),
+    color: (s.my_rider_ids || []).length ? (onlyAsked(s.id) ? 'wish' : 'mine') : (s.free > 0 && s.bookable ? 'free' : 'full'),
   }));
   // Eigene Stunden, die nicht (mehr) in der Liste der freien Termine stehen (z. B. Terminwunsch, vergangen)
   const extra = new Map();
   (state.bookings || []).filter((b) => b.status !== 'storniert' && !ids.has(b.slot_id)).forEach((b) => {
-    if (!extra.has(b.slot_id)) extra.set(b.slot_id, { id: b.slot_id, start: b.starts_at, end: b.ends_at, kind: 'own', title: b.type_label, color: 'mine', refs: [] });
+    if (!extra.has(b.slot_id)) extra.set(b.slot_id, { id: b.slot_id, start: b.starts_at, end: b.ends_at, kind: 'own', title: b.type_label, color: b.is_future && onlyAsked(b.slot_id) ? 'wish' : 'mine', refs: [] });
     extra.get(b.slot_id).refs.push(b);
   });
-  return items.concat([...extra.values()]);
+  return items.concat([...extra.values()], wishItems());
+}
+
+// Die nächsten freien Plätze auf einen Blick, ein Tipp führt zum Tag im Kalender
+let moreFree = false;
+function nextFree() {
+  const list = (state.slots || []).filter((s) => s.free > 0 && s.bookable && state.riders.some((r) => !(s.my_rider_ids || []).includes(r.id) && allowed(s, r.id)))
+    .sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
+  if (!list.length) return null;
+  return h('section', { class: 'card compact next-free' }, h('h3', null, 'Nächste freie Termine'),
+    list.slice(0, moreFree ? 10 : 3).map((s) => h('button', { class: 'line', type: 'button', onclick: () => {
+      cal.cursor = startOfDay(new Date(s.starts_at)); cal.selected = cal.cursor; if (cal.view === 'jahr') cal.view = 'monat';
+      render(); document.querySelector('.cal-detail')?.scrollIntoView({ block: 'start' });
+    } }, h('span', { class: 'spread' }, h('span', null, h('strong', null, `${fmt.short(s.starts_at)}, ${fmt.time(s.starts_at)} Uhr`), h('br'), h('span', { class: 'small' }, s.type_label)),
+      h('span', { class: 'pill free' }, `${s.free} frei`)))),
+    list.length > 3 ? h('button', { class: 'small ghost', type: 'button', onclick: () => { moreFree = !moreFree; render(); } }, moreFree ? 'Weniger zeigen' : 'Mehr zeigen') : null);
 }
 
 function calDetail(it) {
+  if (it.kind === 'wish') {
+    const open = it.ref.status === 'offen';
+    return h('article', { class: 'card compact' }, h('strong', null, `${it.ref.rider_name} · ${it.ref.type_label}`),
+      h('div', null, h('span', { class: open ? 'pill asked' : 'pill full' }, open ? 'Von dir angefragt' : 'Abgelehnt')),
+      open ? h('button', { class: 'small', type: 'button', onclick: () => { tab = 'wunsch'; render(); window.scrollTo(0, 0); } }, 'Terminwunsch ansehen') : null);
+  }
   const mineBookings = (state.bookings || []).filter((b) => b.slot_id === it.id && b.status !== 'storniert');
   if (it.kind === 'own') return mineBookings.map(bookingCard);
   return [slotCard(it.ref), mineBookings.map(bookingCard)];
@@ -641,12 +790,13 @@ function viewSlots() {
   const head = h('div', { class: 'section-head' }, h('h1', null, 'Termine'));
   if (!state.riders.length) return [head, empty('In deinem Konto ist noch niemand zum Reiten eingetragen. Bitte sag Kim Bescheid.')];
   const items = calItems();
-  return [head, nextCard(), roundBanners(), pushHint(),
+  return [head, readyCards(), nextCard(), docsHint(), roundBanners(), pushHint(), nextFree(),
     items.length ? null : h('p', { class: 'muted' }, 'Gerade sind keine Termine eingestellt. Schau bald wieder vorbei!'),
     calendarView({
       freeDays: state.free_days,
       items, view: cal.view, cursor: cal.cursor, selected: cal.selected,
-      legend: [{ color: 'free', label: 'frei' }, { color: 'full', label: 'ausgebucht' }, { color: 'mine', label: 'von dir gebucht' }, ...FREE_LEGEND],
+      legend: [{ color: 'free', label: 'frei' }, { color: 'full', label: 'ausgebucht' }, { color: 'mine', label: 'von dir gebucht' }, { color: 'wish', label: 'von dir angefragt' },
+        ...(items.some((i) => i.color === 'off') ? [{ color: 'off', label: 'abgelehnt' }] : []), ...FREE_LEGEND],
       onChange: (next) => { Object.assign(cal, next); saveView(CAL_KEY, cal.view); render(); },
       dayDetail: (date, list) => dayList(list, calDetail),
     })];
@@ -750,7 +900,7 @@ async function bookFlow(slot, remaining, btn) {
   await bookedDialog(bonuses.length ? 'Gebucht, mit Bonus!' : 'Gebucht!', [
     h('p', null, h('strong', null, slot.type_label), h('br'), `${relDay(slot.starts_at)}, ${fmt.range(slot.starts_at, slot.ends_at)}`),
     bonuses.length ? [bonuses.map((b) => h('div', { class: 'bonus' }, icon('gift'), b)), h('p', { class: 'small' }, 'Kim löst den Bonus vor Ort für dich ein.')] : null,
-    pays.map((t) => h('p', null, t))]);
+    pays.map((t) => h('p', null, t))], [slot.id]);
 }
 
 // ---------------------------------------------------------------- Meine Stunden
@@ -763,6 +913,7 @@ function viewBookings() {
     switcher('Stunden anzeigen', [['gebucht', 'Gebucht'], ['vergangen', 'Vergangen']], bookedView, (v) => { bookedView = v; }),
     bookedView === 'gebucht'
       ? [cases().filter((c) => c.outcome === 'storniert' && c.is_future).map(cancelledCaseCard),
+        future.filter(firm).length > 1 ? calendarButton(future.filter(firm)) : null,
         future.length ? future.map(bookingCard) : empty('Du hast gerade keine Stunden gebucht.')]
       : [h('p', { class: 'muted small' }, 'Deine Stunden der letzten 2 Monate, die neueste zuerst.'),
         past.length ? past.map(bookingCard) : empty('In den letzten 2 Monaten gab es keine Stunden.')],
@@ -783,7 +934,7 @@ function bookingCard(b) {
   const card = cardOfBooking(b.id);
   const ci = card ? cardBookingInfo(b.id) : null;
   if (card) {
-    rewards.push(h('p', null, h('span', { class: 'pill info' }, `Mit ${card.label} gebucht`)));
+    rewards.push(h('p', null, waiting(card) && b.is_future ? h('span', { class: 'pill asked' }, `Angefragt mit ${card.label}, Kim schaltet sie noch frei`) : h('span', { class: 'pill info' }, `Mit ${card.label} gebucht`)));
     if (b.is_future && ci.can_cancel) {
       const early = new Date(ci.cancel_until) > new Date();
       actions = h('div', { class: 'stack', style: { gap: '6px' } },
@@ -821,7 +972,8 @@ function bookingCard(b) {
   }
   if (!card && b.is_future && b.status === 'aktiv' && !(cc && cc.outcome)) {
     const done = (state.account?.settled || []).includes(b.id);
-    if (done || pay.final > 0) rewards.unshift(h('p', null, h('span', { class: done ? 'pill free' : 'pill warn' }, done ? 'Schon bezahlt' : `Bitte mitbringen: ${fmt.euro(pay.final)}`)));
+    if (reported(b.id) && !done) rewards.unshift(h('p', null, h('span', { class: 'pill info' }, 'Mit PayPal bezahlt, Kim schaut noch nach')));
+    else if (done || pay.final > 0) rewards.unshift(h('p', null, h('span', { class: done ? 'pill free' : 'pill warn' }, done ? 'Schon bezahlt' : `Bitte mitbringen: ${fmt.euro(pay.final)}`)));
   }
   return h('article', { class: 'card' },
     h('div', { class: 'spread' },
@@ -836,6 +988,7 @@ function bookingCard(b) {
     ),
     status ? h('p', null, status) : null,
     rewards,
+    firm(b) ? calendarButton([b]) : null,
     actions,
   );
 }
@@ -1040,7 +1193,7 @@ function viewOfferedCards() {
   const products = state.card_products || [];
   return [
     products.length
-      ? [h('p', { class: 'muted' }, 'Mit einer Karte bekommst du mehrere Stunden auf einmal. Frag sie hier an, Kim bestätigt sie dir. Deine Termine kannst du gleich reservieren. Bezahlt wird bei Kim, bar oder mit PayPal.'), products.map(productCard)]
+      ? [h('p', { class: 'muted' }, 'Mit einer Karte bekommst du mehrere Stunden auf einmal. Frag sie hier an, Kim schaltet sie dir frei. Deine Termine kannst du gleich reservieren. Bezahlt wird bei Kim, bar oder mit PayPal.'), products.map(productCard)]
       : empty('Gerade bietet Kim keine Karten an.'),
   ];
 }
@@ -1067,7 +1220,8 @@ function riderCardView(c) {
     h('div', { class: 'spread' },
       h('div', null, h('h2', null, `${c.label} – ${riderName(c.rider_id)}`),
         h('p', { class: 'small' }, `seit ${fmt.short(c.created_at)} · ${fmt.euro(c.price_euro)}${Number(c.discount_pct) ? ` (${Number(c.discount_pct)} % Stammkunden-Rabatt)` : ''}`))),
-    !c.confirmed && !c.paid && !c.prepaid ? h('div', null, h('span', { class: 'pill warn' }, 'Angefragt'), h('p', { class: 'small' }, 'Kim bestätigt deine Karte noch. Deine Termine sind so lange für dich reserviert.')) : null,
+    c.prepaid ? null : waiting(c) ? h('div', null, h('span', { class: 'pill asked' }, 'Angefragt'), h('p', { class: 'small' }, 'Kim schaltet deine Karte noch frei. Deine Termine sind so lange für dich reserviert.'))
+      : usedUp ? null : h('div', null, h('span', { class: 'pill free' }, 'Freigeschaltet')),
     [
       h('div', { class: 'lesson-boxes', role: 'img', 'aria-label': `${s.used} von ${s.total} Stunden genommen` }, boxes),
       h('p', null, h('strong', null, `${s.used} von ${s.total} genommen`), ` · ${s.booked} gebucht${s.waiting ? ` · ${s.waiting} kurzfristig abgesagt` : ''} · ${s.available} noch frei`),
@@ -1100,7 +1254,7 @@ async function buyCardFlow(p) {
         savingOf(p) ? ` statt ${fmt.euro(savingOf(p).normal)} – du sparst ${fmt.euro(savingOf(p).save)}.` : '.'),
       p.description ? h('p', { class: 'small' }, p.description) : null,
       riders.length > 1 ? field('Für wen?', riderSel) : h('p', null, `Für ${riders[0]?.first_name || ''}`),
-      h('p', { class: 'small' }, 'Danach wählst du gleich deine Termine, sie werden für dich reserviert. Kim bestätigt deine Karte. Bezahlt wird bei Kim, bar oder mit PayPal.'),
+      h('p', { class: 'small' }, 'Danach wählst du gleich deine Termine, sie werden für dich reserviert. Kim schaltet deine Karte frei. Bezahlt wird bei Kim, bar oder mit PayPal.'),
       h('p', { class: 'small' }, `Absagen: bis ${fmt.minutes(p.card_cancel_min)} vor Beginn wird nichts abgezogen. Später nur dann nicht, wenn jemand anderes den Platz noch bucht.`)),
     actions: [
       { label: 'Abbrechen', class: 'ghost', value: false },
@@ -1110,7 +1264,7 @@ async function buyCardFlow(p) {
       },
     ],
   });
-  if (ok === true) { tab = 'karte'; cardView = 'meine'; await load(); window.scrollTo(0, 0); toast('Karte angefragt. Kim bestätigt sie dir.');
+  if (ok === true) { tab = 'karte'; cardView = 'meine'; await load(); window.scrollTo(0, 0); toast('Karte angefragt. Kim schaltet sie dir frei.');
     const c = cards().find((x) => x.id === cardId);
     if (c && !document.querySelector('dialog[open]')) bookWithCardFlow(c);
   }
