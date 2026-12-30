@@ -17,7 +17,9 @@ export function calendarText(events) {
   return [
     'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Schlosshof Reitstunden//DE', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH',
     ...events.flatMap((e) => ['BEGIN:VEVENT', `UID:${e.id}@schlosshof-reitstunden`, `DTSTAMP:${stamp(Date.now())}`, `DTSTART:${stamp(e.start)}`, `DTEND:${stamp(e.end)}`,
-      `SUMMARY:${esc(e.title)}`, 'LOCATION:Pferdepension Schlosshof\\, Holzgerlingen', 'END:VEVENT']),
+      `SUMMARY:${esc(e.title)}`, 'LOCATION:Pferdepension Schlosshof\\, Holzgerlingen',
+      // Erinnerung eine Stunde vorher
+      'BEGIN:VALARM', 'ACTION:DISPLAY', `DESCRIPTION:${esc(e.title)} in einer Stunde`, 'TRIGGER:-PT1H', 'END:VALARM', 'END:VEVENT']),
     'END:VCALENDAR', '',
   ].map(fold).join('\r\n');
 }

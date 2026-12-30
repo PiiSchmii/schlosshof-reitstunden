@@ -63,6 +63,7 @@ const MESSAGES = {
   UNTERLAGE_NICHT_GEFUNDEN: 'Diese Unterlage gibt es nicht mehr.',
   FOTO_UNGUELTIG: 'Dieses Foto konnte nicht gespeichert werden. Bitte mach ein neues.',
   ZU_VIELE_FOTOS: 'Mehr als 6 Fotos je Unterschrift gehen nicht.',
+  PAYPAL_NOCH_ZU: 'Bezahlen mit PayPal ist noch nicht freigeschaltet. Bitte bezahl bei Kim.',
   PAYPAL_UNGUELTIG: 'Bitte nur deinen PayPal.Me-Namen oder den Link paypal.me/DeinName eintragen.',
   SCHON_GEMELDET: 'Diese Zahlung hast du schon gemeldet. Kim schaut nach.',
   BETRAG_GEAENDERT: 'Der Betrag hat sich gerade geändert. Bitte schließe das Fenster und lade die Seite neu.',

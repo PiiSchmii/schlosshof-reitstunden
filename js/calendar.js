@@ -40,7 +40,7 @@ function shift(view, cursor, dir) {
 
 function titleOf(view, cursor) {
   const c = new Date(cursor);
-  if (view === 'tag') return c.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
+  if (view === 'tag') return dayTitle(c);
   if (view === 'woche') {
     const m = mondayOf(c); const s = addDays(m, 6);
     return `${m.getDate()}.${m.getMonth() + 1}. – ${s.getDate()}.${s.getMonth() + 1}.${s.getFullYear()}`;
@@ -51,31 +51,20 @@ function titleOf(view, cursor) {
 
 // ---------- Ferien, Feiertage, freie Tage: [{ kind, label, from: 'JJJJ-MM-TT', to }]
 const FREE_ORDER = { feiertag: 0, beweglich: 1, ferien: 2 };
-const FREE_SHORT = {
-  Weihnachtsferien: 'Weihnachten', Faschingsferien: 'Fasching', Osterferien: 'Ostern', Pfingstferien: 'Pfingsten', Sommerferien: 'Sommer', Herbstferien: 'Herbst',
-  'Heilige Drei Könige': 'Könige', 'Christi Himmelfahrt': 'Himmelf.', 'Tag der Deutschen Einheit': 'Einheit', 'Tag der Arbeit': '1. Mai', Allerheiligen: 'Allerheil.',
-  '1. Weihnachtstag': 'Feiertag', '2. Weihnachtstag': 'Feiertag', Ostersonntag: 'Ostern', Ostermontag: 'Ostern', Pfingstsonntag: 'Pfingst.', Pfingstmontag: 'Pfingst.',
-  'Beweglicher Ferientag': 'frei', Fronleichnam: 'Fronleich.',
-};
+
 export const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
-export const FREE_LEGEND = [{ color: 'fk ferien', label: 'Ferien' }, { color: 'fk feiertag', label: 'Feiertag' }];
+// Blau ist nur das Wochenende, auch in den Ferien
+const we = (d) => (d.getDay() % 6 === 0 ? 'we' : '');
+export const FREE_LEGEND = [{ color: 'we', label: 'Sa. und So.' }, { color: 'fk ferien', label: 'Ferien' }, { color: 'fk feiertag', label: 'Feiertag' }];
 function freeFinder(freeDays) {
   // Eigene freie Tage sehen aus wie normale Tage
   const list = (freeDays || []).filter((f) => f.kind !== 'eigen').sort((a, b) => FREE_ORDER[a.kind] - FREE_ORDER[b.kind]);
   return (d) => { const k = isoDay(d); return list.filter((f) => f.from <= k && k <= f.to); };
 }
-// Der Name steht einmal je Woche am ersten freien Tag und läuft über die folgenden Tage
-function freeLabel(days, i, free, gap, sameMonth) {
-  const at = (j) => (j < 0 || Math.floor(j / 7) !== Math.floor(i / 7) || !days[j]
-    || (sameMonth && days[j].getMonth() !== days[i].getMonth()) ? undefined : free(days[j])[0]);
-  const f = at(i);
-  if (!f) return null;
-  if (at(i - 1) === f) return h('span', { class: 'fl' });
-  let len = 1;
-  while (at(i + len) === f) len += 1;
-  return h('span', { class: 'fl' }, h('b', { style: { width: `calc(${len * 100}% + ${(len - 1) * gap}px)` } }, FREE_SHORT[f.label] || f.label));
-}
+// Im Kalender nur Farben. Einzig an Feiertagen steht "Feiertag"; die Namen stehen unten beim gewählten Tag.
+const freeLabel = (fd) => (fd[0]?.kind === 'feiertag' ? h('span', { class: 'fl' }, 'Feiertag') : null);
+const dayTitle = (d) => `${WD[(d.getDay() + 6) % 7]} ${d.getDate()}. ${MONTHS[d.getMonth()]}`;
 
 /**
  * opts: {
@@ -129,9 +118,7 @@ export function calendarView(opts) {
     legend ? h('div', { class: 'cal-legend' }, legend.map((l) => h('span', null, h('i', { class: `dot ${l.color}` }), l.label))) : null,
     swipeArea,
     showDetail ? h('section', { class: 'cal-detail' },
-      h('h2', { class: 'cal-detail-head' },
-        h('span', { class: 'big' }, String(selected.getDate())),
-        h('span', null, `${selected.toLocaleDateString('de-DE', { weekday: 'long' })}, ${MONTHS[selected.getMonth()]}`)),
+      h('h2', { class: 'cal-detail-head' }, dayTitle(selected)),
       free(selected).length ? h('p', { class: 'row' }, free(selected).map((f) => h('span', { class: `pill fk ${f.kind}` }, f.label))) : null,
       dayDetail(selected, byDay.get(dayKey(selected)) || [])) : null);
 }
@@ -192,15 +179,15 @@ function monthGrid(cursor, byDay, selected, today, pick, free) {
   const days = Array.from({ length: 42 }, (_, i) => addDays(start, i));
   return h('div', { class: 'cal-month' },
     WD.map((d, i) => h('div', { class: i === 6 ? 'wd sun' : 'wd' }, d)),
-    days.map((d, i) => {
+    days.map((d) => {
       const list = byDay.get(dayKey(d)) || [];
       const fd = free(d);
-      const cls = ['day', fd.length ? `fk ${fd[0].kind}` : '', d.getMonth() !== c.getMonth() ? 'other' : '', sameDay(d, today) ? 'today' : '',
+      const cls = ['day', we(d), fd.length ? `fk ${fd[0].kind}` : '', d.getMonth() !== c.getMonth() ? 'other' : '', sameDay(d, today) ? 'today' : '',
         selected && sameDay(d, selected) ? 'sel' : '', (d.getDay() === 0) ? 'sun' : ''].filter(Boolean).join(' ');
       return h('button', {
         type: 'button', class: cls, onclick: () => pick(d),
         'aria-label': `${d.toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}: ${list.length ? `${list.length} Termin(e)` : 'keine Termine'}${fd.length ? `, ${fd.map((f) => f.label).join(', ')}` : ''}`,
-      }, h('span', { class: 'num' }, String(d.getDate())), freeLabel(days, i, free, 4, true), h('span', { class: 'bars' }, bars(list, 3)));
+      }, h('span', { class: 'num' }, String(d.getDate())), freeLabel(fd), h('span', { class: 'bars' }, bars(list, 3)));
     }));
 }
 
@@ -217,7 +204,7 @@ function yearGrid(cursor, byDay, today, openMonth, free) {
         const list = byDay.get(dayKey(d)) || [];
         const best = list.length ? [...list].sort((a, b) => COLOR_ORDER[a.color] - COLOR_ORDER[b.color])[0].color : '';
         const fd = free(d)[0];
-        return h('i', { class: `md ${best || (fd ? `fk ${fd.kind}` : '')}${sameDay(d, today) ? ' today' : ''}` }, String(d.getDate()));
+        return h('i', { class: `md ${best || we(d) || (fd ? `fk ${fd.kind}` : '')}${sameDay(d, today) ? ' today' : ''}` }, String(d.getDate()));
       })));
   }));
 }
@@ -235,15 +222,15 @@ function timeGrid(days, byDay, selected, today, pick, free) {
   const height = (to - from) * HOUR;
   const single = days.length === 1;
   return h('div', { class: single ? 'cal-time single' : 'cal-time' },
-    h('div', { class: 'tg-head' }, h('span'), days.map((d, i) => h('button', {
-      type: 'button', class: ['tg-day', free(d).length ? `fk ${free(d)[0].kind}` : '', sameDay(d, today) ? 'today' : '', selected && sameDay(d, selected) ? 'sel' : ''].filter(Boolean).join(' '),
+    h('div', { class: 'tg-head' }, h('span'), days.map((d) => h('button', {
+      type: 'button', class: ['tg-day', we(d), free(d).length ? `fk ${free(d)[0].kind}` : '', sameDay(d, today) ? 'today' : '', selected && sameDay(d, selected) ? 'sel' : ''].filter(Boolean).join(' '),
       onclick: () => pick(d),
-    }, h('span', null, WD[(d.getDay() + 6) % 7]), h('strong', null, String(d.getDate())), freeLabel(days, i, free, 0, false)))),
+    }, h('span', null, WD[(d.getDay() + 6) % 7]), h('strong', null, String(d.getDate())), freeLabel(free(d))))),
     h('div', { class: 'tg-body', style: { height: `${height}px` } },
       h('div', { class: 'tg-hours' }, Array.from({ length: to - from }, (_, i) => h('span', { style: { top: `${i * HOUR}px` } }, `${from + i}:00`))),
       days.map((d) => {
         const list = byDay.get(dayKey(d)) || [];
-        return h('div', { class: 'tg-col', onclick: (e) => { if (e.target === e.currentTarget) pick(d); } },
+        return h('div', { class: `tg-col ${we(d)}`, onclick: (e) => { if (e.target === e.currentTarget) pick(d); } },
           Array.from({ length: to - from }, (_, i) => h('i', { class: 'tg-line', style: { top: `${i * HOUR}px` } })),
           layout(list).map(({ it, col, cols }) => {
             const s = new Date(it.start); const e = new Date(it.end);

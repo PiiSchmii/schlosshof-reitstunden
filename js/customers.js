@@ -459,9 +459,10 @@ export function docSettings() {
 function paypalCard() {
   const inp = h('input', { maxlength: 80, autocapitalize: 'off', autocomplete: 'off', spellcheck: 'false', value: cust().paypal || '', placeholder: 'z. B. paypal.me/DeinName' });
   return h('article', { class: 'card compact' }, h('strong', null, 'PayPal-Knopf für Kunden'),
-    h('p', { class: 'small' }, cust().paypal ? 'Eingeschaltet. Kunden öffnen PayPal mit einem Tipp, der Betrag steht schon drin.' : 'Trag deinen PayPal.Me-Link ein. Kunden öffnen PayPal dann mit einem Tipp, der Betrag steht schon drin.'),
+    cust().paypal_open === false ? h('p', { class: 'result' }, h('strong', null, 'Testphase: '), 'Den Knopf sieht im Moment nur Pia Schmid, alle anderen Kunden noch nicht. Du kannst deinen Link schon eintragen.') : null,
+    h('p', { class: 'small' }, cust().paypal ? cust().paypal_open === false ? 'Dein Link ist gespeichert.' : 'Eingeschaltet. Kunden öffnen PayPal mit einem Tipp, der Betrag steht schon drin.' : 'Trag deinen PayPal.Me-Link ein. Kunden öffnen PayPal dann mit einem Tipp, der Betrag steht schon drin.'),
     field('Dein PayPal.Me-Link', inp, 'Nur den Link paypal.me/DeinName, keine E-Mail-Adresse und kein Passwort. Leer lassen, wenn du keinen Knopf möchtest.'),
-    h('p', { class: 'small' }, 'Angemeldete Kunden sehen diesen Link. Tippt jemand auf „PayPal öffnen“, bekommst du eine Aufgabe und bestätigst mit Ja oder Nein, ob das Geld da ist.'),
+    h('p', { class: 'small' }, 'Kunden mit PayPal-Knopf sehen diesen Link. Tippt jemand auf „PayPal öffnen“, bekommst du eine Aufgabe und bestätigst mit Ja oder Nein, ob das Geld da ist.'),
     h('div', { class: 'row' }, h('button', { class: 'small', type: 'button', onclick: async (e) => { if (await run(e.currentTarget, async () => { await call('owner_save_paypal', { p_name: inp.value }); return true; }, 'Gespeichert.')) ctx.load(); } }, 'Speichern'),
       cust().paypal ? h('a', { class: 'small', href: `https://paypal.me/${encodeURIComponent(cust().paypal)}`, target: '_blank', rel: 'noopener noreferrer' }, 'Link prüfen') : null));
 }

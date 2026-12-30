@@ -273,11 +273,22 @@ const openItems = () => (state.account?.open || []).filter((x) => !x.reported);
 const sumOf = (list) => Math.round(list.reduce((a, x) => a + Number(x.amount), 0) * 100) / 100;
 // Alles, was für den nächsten Reittag zu bezahlen ist
 const nextItems = (n) => [...openItems(), ...n.lessons.filter((l) => Number(l.amount) > 0).map((l) => ({ ...l, kind: 'stunde' }))];
-function paypalButton(items) {
+// Ohne Freigabe schickt die Datenbank keinen PayPal-Namen: dann gibt es nirgends einen Knopf oder Hinweis
+function paypalButton(items, cls = 'primary block') {
   const total = sumOf(items);
-  if (!(total > 0)) return null;
-  return h('button', { class: state.account?.paypal ? 'primary block' : 'small', type: 'button', onclick: () => paypalDialog(items, total) },
-    state.account?.paypal ? `${fmt.euro(total)} mit PayPal bezahlen` : 'Schon mit PayPal bezahlt?');
+  if (!(total > 0) || !state.account?.paypal) return null;
+  return h('button', { class: cls, type: 'button', onclick: (e) => { e.currentTarget.closest('dialog')?.close(); paypalDialog(items, total); } },
+    `${fmt.euro(total)} mit PayPal bezahlen`);
+}
+const howToPay = () => (state.account?.paypal ? 'Passend in bar oder mit PayPal.' : 'Am liebsten passend.');
+const payAtKim = () => (state.account?.paypal ? 'Bezahlt wird bei Kim, bar oder mit PayPal.' : 'Bezahlt wird bei Kim.');
+// Eine gebuchte Einzelstunde, die noch zu bezahlen ist (nicht mit Karte, nicht bezahlt, nicht gemeldet, keine Absage offen)
+function payItem(b) {
+  if (!b.is_future || b.status !== 'aktiv' || cardOfBooking(b.id) || reported(b.id) || (state.account?.settled || []).includes(b.id)) return null;
+  const cc = caseOf(b.id);
+  if (cc && cc.outcome !== 'kommt') return null;
+  const amount = priceWithRewards(b.price_euro, [b.last_minute_reward]).final;
+  return amount > 0 ? { id: b.id, kind: 'stunde', amount, at: b.starts_at, rider: b.rider_name || riderName(b.rider_id), title: b.type_label } : null;
 }
 const withdrawPaypal = (id) => rpc('family_withdraw_paypal', { p_token: token, p_id: id });
 function paypalDialog(items, total) {
@@ -286,14 +297,7 @@ function paypalDialog(items, total) {
   // keepalive: Die Meldung kommt auch an, wenn das Handy sofort zu PayPal wechselt
   const report = () => rpc('family_report_paypal', { p_token: token, p_bookings: ids('stunde'), p_cards: ids('karte'), p_total: total }, { keepalive: true });
   const amount = () => h('p', { class: 'bring' }, 'Betrag: ', h('strong', null, fmt.euro(total)));
-  if (!name) {
-    openDialog({
-      title: 'Mit PayPal bezahlt?',
-      body: h('div', { class: 'stack' }, amount(), h('p', null, 'Hast du Kim das Geld schon mit PayPal geschickt? Dann tippe auf „Ich habe bezahlt“. Kim schaut nach, ob es da ist.')),
-      actions: [{ label: 'Noch nicht', class: 'ghost' }, { label: 'Ich habe bezahlt', class: 'primary', onClick: async () => { await report(); toast('Danke! Kim schaut nach, ob das Geld da ist.'); load(); } }],
-    });
-    return;
-  }
+
   let sent = null; let busy = false;
   const info = h('div', { class: 'stack' });
   const link = h('a', { class: 'btn-link', href: `https://paypal.me/${encodeURIComponent(name)}/${total.toFixed(2)}EUR`, target: '_blank', rel: 'noopener noreferrer', onclick: async () => {
@@ -318,7 +322,13 @@ function bringBlock(n) {
   return [
     h('p', { class: 'bring' }, 'Bitte denk an den Betrag: ', h('strong', null, fmt.euro(total))),
     Number(n.open) > 0 ? h('p', { class: 'small' }, `${today > 0 ? `${fmt.euro(today)} für die Reitstunde und ` : ''}${fmt.euro(n.open)}, die noch offen sind. Genaueres steht unter „Konto“.`) : null,
-    h('p', { class: 'small' }, 'Am liebsten passend. Du kannst auch gern mit PayPal bezahlen.'), paypalButton(nextItems(n))];
+    h('p', { class: 'small' }, howToPay()), paypalButton(nextItems(n))];
+}
+// Großer freundlicher Gruß, hellgrün hinterlegt. Der Abschied wechselt.
+const BYE = ['Deine Kim', 'Liebe Grüße, Kim', 'Viele Grüße, Kim', 'Bis bald, Kim'];
+function greetBox(title, text, seed) {
+  const i = [...String(seed)].reduce((a, c) => a + c.charCodeAt(0), 0) % BYE.length;
+  return h('div', { class: 'greet' }, h('strong', null, title), text ? h('p', null, text) : null, h('p', { class: 'bye' }, BYE[i]));
 }
 const lessonLines = (n) => n.lessons.map((l) => h('p', null, h('strong', null, `${relDay(l.at)}, ${fmt.time(l.at)} Uhr`), h('br'), `${l.rider} · ${l.title}`));
 
@@ -335,27 +345,43 @@ function reminderCard() {
   if (!n) return null;
   const first = reminderShown !== reminderKey(n); reminderShown = reminderKey(n);
   return h('section', { class: first ? 'card reminder slide' : 'card reminder', 'aria-label': 'Erinnerung' },
-    h('h2', null, n.greeting.title), h('p', null, n.greeting.text), lessonLines(n), bringBlock(n), h('p', null, 'Bis bald, Kim'),
+    greetBox(n.greeting.title, n.greeting.text, n.day), lessonLines(n), bringBlock(n),
     h('button', { class: 'block', type: 'button', onclick: () => { localStorage.setItem(REMIND_KEY, reminderKey(n)); render(); } }, 'Alles klar'));
 }
-// Sonst eine kurze Zeile bei den Terminen
+// Sonst ganz oben bei den Terminen: wann, wie viel, und gleich bezahlen
 function nextCard() {
   const n = nextLesson();
   if (!n || reminderDue()) return null;
-  return h('article', { class: 'card compact' }, h('span', { class: 'small muted' }, 'Deine nächste Reitstunde'),
-    h('div', { class: 'spread' }, h('div', null, n.lessons.map((l) => h('p', null, h('strong', null, `${dayText(n.day)}, ${fmt.time(l.at)} Uhr`), ` · ${l.rider}`))),
-      h('span', { class: Number(n.total) ? 'pill warn' : 'pill free' }, Number(n.total) ? `${fmt.euro(n.total)} mitbringen` : 'Schon bezahlt')));
+  return h('article', { class: 'card compact next-lesson' }, h('h3', null, 'Deine nächste Reitstunde'),
+    h('div', null, n.lessons.map((l) => h('p', null, h('strong', null, `${dayText(n.day)}, ${fmt.time(l.at)} Uhr`), ` · ${l.rider}`))), bringBlock(n));
 }
 // Direkt nach dem Buchen: was wurde gebucht und wie viel Geld wird gebraucht?
-function bookedDialog(title, lines, slotIds = []) {
-  const n = nextLesson();
-  const fresh = (state.bookings || []).filter((b) => slotIds.includes(b.slot_id) && firm(b));
+function bookedDialog(title, { slots, riders, asked = false, extra = null }) {
+  const fresh = (state.bookings || []).filter((b) => slots.includes(b.slot_id) && riders.includes(b.rider_id) && b.is_future && b.status === 'aktiv')
+    .sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
+  // Der nächste Reittag wurde gerade gezeigt: nicht gleich noch einmal als Erinnerung
+  const due = reminderDue();
+  if (due && due.lessons.every((l) => fresh.some((b) => b.id === l.id))) { localStorage.setItem(REMIND_KEY, reminderKey(due)); render(); }
+  const starts = [...new Set(fresh.map((b) => b.starts_at))];
+  const label = fresh[0]?.type_label || 'Reitstunde';
+  const cardIds = fresh.map((b) => cardOfBooking(b.id)?.id).filter(Boolean);
+  const single = fresh.map(payItem).filter(Boolean);
+  const items = [...single, ...openItems().filter((x) => x.kind === 'karte' && cardIds.includes(x.id))];
+  const each = starts.length > 1 && items.length === single.length && single.every((x) => x.amount === single[0].amount);
+  const money = asked ? h('p', null, 'Kim schaltet deine Karte noch frei. So lange ist alles für dich reserviert.')
+    : items.length ? [h('p', { class: 'bring' }, 'Bitte denk an den Betrag: ', h('strong', null, each ? `${fmt.euro(single[0].amount)} je Termin` : fmt.euro(sumOf(items)))),
+      h('p', { class: 'small' }, `${howToPay()} Genaueres unter „Konto“.`), paypalButton(items)]
+      : h('p', null, cardIds.length ? 'Geht von deiner Karte ab, du musst kein Geld mitbringen.' : 'Schon alles bezahlt.');
   return openDialog({
     title,
-    body: h('div', { class: 'stack' }, h('p', null, h('strong', null, 'Super, ich freue mich!')), lines,
-      n ? [h('h3', null, `Zu deiner nächsten Reitstunde am ${dayText(n.day)}`), bringBlock(n)] : null,
-      calendarButton(fresh)),
-    actions: [{ label: 'Alles klar', class: 'primary' }],
+    body: h('div', { class: 'stack' },
+      greetBox(riders.length > 1 ? 'Super, ich freue mich auf euch!' : 'Super, ich freue mich auf dich!', null, starts[0] || title),
+      h('div', { class: 'booked-what' },
+        starts.length === 1 ? h('strong', null, `${label} am ${fmt.day(starts[0])} um ${fmt.time(starts[0])} Uhr`)
+          : [h('strong', null, label), h('ul', { class: 'plain small' }, starts.map((d) => h('li', null, fmt.when(d))))],
+        h('p', null, riders.map(riderName).join(' und '))),
+      extra, money, calendarButton(fresh.filter(firm))),
+    actions: [{ label: 'Alles klar', class: 'block' }],
   });
 }
 
@@ -364,9 +390,9 @@ const waiting = (c) => !!c && !c.confirmed && !c.paid && !c.prepaid; // Karte an
 const firm = (b) => b.is_future && b.status === 'aktiv' && !waiting(cardOfBooking(b.id));
 function calendarButton(list) {
   if (!list.length) return null;
-  return h('button', { class: 'small', type: 'button', onclick: () => {
+  return h('button', { class: 'block', type: 'button', onclick: () => {
     saveToCalendar(list.map((b) => ({ id: b.id, start: b.starts_at, end: b.ends_at, title: `Reitstunde ${b.rider_name}` })));
-    toast('Öffne jetzt die Datei „reitstunden.ics“, dann übernimmt sie dein Kalender.');
+    toast('Öffne jetzt die Datei „reitstunden.ics“, dann übernimmt sie dein Kalender. Die Erinnerung ist auf eine Stunde vorher gestellt.');
   } }, list.length > 1 ? `Alle ${list.length} in meinen Handy-Kalender` : 'In meinen Handy-Kalender');
 }
 
@@ -403,15 +429,18 @@ function moneyCard() {
   const items = openItems(); const open = sumOf(items);
   const checking = (a.reports || []).filter((r) => r.status === 'offen'); const missing = (a.reports || []).filter((r) => r.status === 'nicht_da');
   const ahead = cards().filter((c) => c.paid && c.summary.available > 0);
+  const coming = (state.bookings || []).map(payItem).filter(Boolean).sort((x, y) => new Date(x.at) - new Date(y.at));
   const line = (left, right, sub) => h('div', { class: 'person' }, h('div', { class: 'spread' }, h('span', null, left), h('strong', { class: 'price' }, right)), sub ? h('span', { class: 'small' }, sub) : null);
   return h('article', { class: 'card', id: 'money-card' },
     h('h2', null, open ? 'Noch offene Beträge' : 'Deine Zahlungen'),
     missing.map((r) => h('p', { class: 'result pay-due' }, `Kim hat deine PayPal-Zahlung über ${fmt.euro(r.amount)} vom ${fmt.short(r.at)} noch nicht gefunden. Bitte schau noch einmal nach.`)),
     checking.map((r) => h('p', { class: 'result' }, h('strong', null, `${fmt.euro(r.amount)} mit PayPal gemeldet.`), ' Kim schaut nach, ob das Geld da ist.', h('br'),
       h('button', { class: 'small ghost', type: 'button', onclick: async (e) => { if (await run(e.currentTarget, async () => { await withdrawPaypal(r.id); return true; }, 'In Ordnung, der Betrag ist wieder offen.')) load(); } }, 'Ich habe doch nicht bezahlt'))),
-    open || !checking.length ? h('p', { class: open ? 'result pay-due' : 'result' }, h('strong', null, open ? `Bitte bezahle noch: ${fmt.euro(open)}` : 'Alles bezahlt. Danke!')) : null,
+    open || !checking.length ? h('p', { class: open ? 'result pay-due' : 'result' }, h('strong', null, open ? `Bitte bezahle noch: ${fmt.euro(open)}` : coming.length ? 'Gerade ist nichts offen. Danke!' : 'Alles bezahlt. Danke!')) : null,
     paypalButton(items),
     items.map((x) => line(`${x.rider}: ${x.title}`, fmt.euro(x.amount), x.kind === 'karte' ? 'Karte' : `${fmt.when(x.at)}${PAY_WHY[x.reason] ? ` · ${PAY_WHY[x.reason]}` : ''}`)),
+    coming.length ? [h('h3', null, 'Für deine nächsten Reitstunden'), coming.slice(0, 5).map((x) => [line(`${x.rider}: ${x.title}`, fmt.euro(x.amount), fmt.when(x.at)), paypalButton([x], 'small')]),
+      coming.length > 5 ? h('p', { class: 'small' }, 'Alle weiteren stehen unter „Gebucht“.') : null] : null,
     ahead.length ? [h('h3', null, 'Schon im Voraus bezahlt'), ahead.map((c) => line(`${riderName(c.rider_id)}: ${c.label}`, `noch ${c.summary.available} frei`))] : null,
     a.payments.length ? h('details', null, h('summary', null, 'Das hast du schon bezahlt'),
       a.payments.map((p) => line(p.title, fmt.euro(p.amount), `${fmt.day(p.at)}${PAY_HOW[p.method] ? ` · ${PAY_HOW[p.method]}` : ''}`))) : null);
@@ -585,7 +614,7 @@ function planDialog({ typeId, slot, card, riderId, product }) {
   const sum = h('div', { class: 'stack' });
   const note = h('p', { class: 'small' });
   const upd = () => {
-    note.textContent = !card || need() ? 'Kim schaltet deine Karte noch frei. Deine Termine sind ab jetzt für dich reserviert. Bezahlt wird bei Kim, bar oder mit PayPal.' : waiting(card) ? 'Die Plätze sind für dich reserviert, bis Kim deine Karte freischaltet.' : 'Die Plätze sind sofort fest für dich gebucht.';
+    note.textContent = !card || need() ? `Kim schaltet deine Karte noch frei. Deine Termine sind ab jetzt für dich reserviert. ${payAtKim()}` : waiting(card) ? 'Die Plätze sind für dich reserviert, bis Kim deine Karte freischaltet.' : 'Die Plätze sind sofort fest für dich gebucht.';
     counter.textContent = `${chosen.size} von ${max()} Terminen gewählt`;
     const n = need(); const r = round();
     const left = avail + n * (p()?.lessons || 0) - chosen.size;
@@ -643,10 +672,7 @@ function planDialog({ typeId, slot, card, riderId, product }) {
   }).then(async () => {
     if (!booked) return;
     await load();
-    const dates = (state.slots || []).filter((s) => chosen.has(s.id)).map((s) => fmt.when(s.starts_at));
-    bookedDialog(asked ? 'Karte angefragt!' : booked === 1 ? 'Termin gebucht!' : `${booked} Termine gebucht!`, [
-      asked ? h('p', null, `Kim schaltet deine Karte noch frei. ${booked === 1 ? 'Dieser Termin ist' : 'Diese Termine sind'} für dich reserviert:`) : null,
-      h('ul', { class: 'plain small' }, dates.map((d) => h('li', null, d)))], [...chosen]);
+    bookedDialog(asked ? 'Angefragt!' : booked === 1 ? 'Gebucht!' : `${booked} Termine gebucht!`, { slots: [...chosen], riders: [rider.value], asked });
   });
 }
 
@@ -681,7 +707,7 @@ function courseDialog(slot) {
   }).then(async () => {
     if (!booked) return;
     await load();
-    bookedDialog(booked === 1 ? 'Tag gebucht!' : `${booked} Tage gebucht!`, h('p', null, `${slot.type_label}. Du bezahlst jeden Tag einzeln.`), days);
+    bookedDialog(booked === 1 ? 'Gebucht!' : `${booked} Tage gebucht!`, { slots: days, riders: [rider.value] });
   });
 }
 
@@ -784,7 +810,7 @@ function viewSlots() {
   const head = h('div', { class: 'section-head' }, h('h1', null, 'Termine'));
   if (!state.riders.length) return [head, empty('In deinem Konto ist noch niemand zum Reiten eingetragen. Bitte sag Kim Bescheid.')];
   const items = calItems();
-  return [head, readyCards(), nextCard(), roundBanners(), pushHint(),
+  return [head, nextCard(), readyCards(), roundBanners(), pushHint(),
     items.length ? null : h('p', { class: 'muted' }, 'Gerade sind keine Termine eingestellt. Schau bald wieder vorbei!'),
     calendarView({
       freeDays: state.free_days,
@@ -885,16 +911,8 @@ async function bookFlow(slot, remaining, btn) {
   const bonuses = results.flatMap((r) => [
     r.last_minute_reward ? `${riderName(r.id)}: Nachrücker-Bonus – ${fmt.reward(r.last_minute_reward.reward_type, r.last_minute_reward.reward_value)}` : null,
   ].filter(Boolean));
-  const pays = results.map((r) => {
-    const card = cardOfBooking(r.booking_id);
-    if (card) return `${riderName(r.id)}: schon bezahlt, geht von „${card.label}“ ab.`;
-    const p = priceWithRewards(slot.price_euro, [r.last_minute_reward]);
-    return `${riderName(r.id)}: ${p.discounted ? `nur ${fmt.euro(p.final)} statt ${fmt.euro(p.base)}` : fmt.euro(p.final)}`;
-  });
-  await bookedDialog(bonuses.length ? 'Gebucht, mit Bonus!' : 'Gebucht!', [
-    h('p', null, h('strong', null, slot.type_label), h('br'), `${relDay(slot.starts_at)}, ${fmt.range(slot.starts_at, slot.ends_at)}`),
-    bonuses.length ? [bonuses.map((b) => h('div', { class: 'bonus' }, icon('gift'), b)), h('p', { class: 'small' }, 'Kim löst den Bonus vor Ort für dich ein.')] : null,
-    pays.map((t) => h('p', null, t))], [slot.id]);
+  await bookedDialog(bonuses.length ? 'Gebucht, mit Bonus!' : 'Gebucht!', { slots: [slot.id], riders: results.map((r) => r.id),
+    extra: bonuses.length ? bonuses.map((b) => h('div', { class: 'bonus' }, icon('gift'), b)) : null });
 }
 
 // ---------------------------------------------------------------- Meine Stunden
@@ -927,6 +945,9 @@ function bookingCard(b) {
   const cc = caseOf(b.id);
   const card = cardOfBooking(b.id);
   const ci = card ? cardBookingInfo(b.id) : null;
+  const toPay = payItem(b);
+  if (toPay) rewards.push(paypalButton([toPay], 'small'));
+  else if (b.is_future && reported(b.id)) rewards.push(h('p', null, h('span', { class: 'pill info' }, 'PayPal gemeldet, Kim schaut nach')));
   if (card) {
     rewards.push(h('p', null, waiting(card) && b.is_future ? h('span', { class: 'pill asked' }, `Angefragt mit ${card.label}, Kim schaltet sie noch frei`) : h('span', { class: 'pill info' }, `Mit ${card.label} gebucht`)));
     if (b.is_future && ci.can_cancel) {
@@ -1187,7 +1208,7 @@ function viewOfferedCards() {
   const products = state.card_products || [];
   return [
     products.length
-      ? [h('p', { class: 'muted' }, 'Mit einer Karte bekommst du mehrere Stunden auf einmal. Frag sie hier an, Kim schaltet sie dir frei. Deine Termine kannst du gleich reservieren. Bezahlt wird bei Kim, bar oder mit PayPal.'), products.map(productCard)]
+      ? [h('p', { class: 'muted' }, `Mit einer Karte bekommst du mehrere Stunden auf einmal. Frag sie hier an, Kim schaltet sie dir frei. Deine Termine kannst du gleich reservieren. ${payAtKim()}`), products.map(productCard)]
       : empty('Gerade bietet Kim keine Karten an.'),
   ];
 }
@@ -1248,7 +1269,7 @@ async function buyCardFlow(p) {
         savingOf(p) ? ` statt ${fmt.euro(savingOf(p).normal)} – du sparst ${fmt.euro(savingOf(p).save)}.` : '.'),
       p.description ? h('p', { class: 'small' }, p.description) : null,
       riders.length > 1 ? field('Für wen?', riderSel) : h('p', null, `Für ${riders[0]?.first_name || ''}`),
-      h('p', { class: 'small' }, 'Danach wählst du gleich deine Termine, sie werden für dich reserviert. Kim schaltet deine Karte frei. Bezahlt wird bei Kim, bar oder mit PayPal.'),
+      h('p', { class: 'small' }, `Danach wählst du gleich deine Termine, sie werden für dich reserviert. Kim schaltet deine Karte frei. ${payAtKim()}`),
       h('p', { class: 'small' }, `Absagen: bis ${fmt.minutes(p.card_cancel_min)} vor Beginn wird nichts abgezogen. Später nur dann nicht, wenn jemand anderes den Platz noch bucht.`)),
     actions: [
       { label: 'Abbrechen', class: 'ghost', value: false },

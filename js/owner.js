@@ -5,7 +5,7 @@ import {
   toLocalInput, fromLocalInput, ALLOWED_DISCOUNTS, priceWithRewards, priceLine, cancelThread, payBadge,
 } from './ui.js';
 import { pushControls } from './push.js';
-import { calendarView, dayList, rangeOf, savedView, saveView, startOfDay, isoDay } from './calendar.js';
+import { calendarView, FREE_LEGEND, dayList, rangeOf, savedView, saveView, startOfDay, isoDay } from './calendar.js';
 import {
   initCustomers, loadCustomers, viewCustomers, openCustomer, closeCustomer, lessonDialog, moneyPill, payFields, methodText, refundDialog,
   peopleMissingDocs, showMissingDocs, reviewDocs, reviewCard, announceDocs, docSettings, cashSettings,
@@ -776,7 +776,7 @@ function viewCalendar() {
     calendarView({
       freeDays: state.info.free_days,
       items, view: ocal.view, cursor: ocal.cursor, selected: ocal.selected,
-      legend: [{ color: 'free', label: 'Plätze frei' }, { color: 'full', label: 'ausgebucht' }, { color: 'off', label: 'abgesagt' }, { color: 'wish', label: 'Terminwunsch' }],
+      legend: [{ color: 'free', label: 'Plätze frei' }, { color: 'full', label: 'ausgebucht' }, { color: 'off', label: 'abgesagt' }, { color: 'wish', label: 'Terminwunsch' }, ...FREE_LEGEND],
       onChange: (next) => {
         const before = ocalRange();
         Object.assign(ocal, next); saveView(OCAL_KEY, ocal.view);
