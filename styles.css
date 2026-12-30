@@ -118,6 +118,7 @@ main { padding: 16px; display: grid; gap: 16px; }
 .pill.warn { background: var(--saddle-soft); color: var(--saddle-text); }
 .pill.info { background: var(--petrol-soft); color: var(--petrol); }
 .pill.danger { background: var(--danger-soft); color: var(--danger); }
+.pill.asked { background: #DDECF9; color: #17558C; }
 .bonus {
   display: flex; gap: 10px; align-items: center;
   background: var(--saddle-soft); color: var(--saddle-text);
@@ -256,7 +257,7 @@ button.block { white-space: normal; }
 /* 5 Reiter unten: dürfen schmaler werden */
 .tabbar button { min-width: 0; padding-left: 2px; padding-right: 2px; font-size: 12px; overflow: hidden; }
 /* ---------- Kalender (Tag / Woche / Monat / Jahr) ---------- */
-:root { --c-free: #3FA66B; --c-full: #E0565B; --c-mine: #9B6BDF; --c-wish: #4AA3DF; --c-off: #B9B3A8; }
+:root { --c-free: #3FA66B; --c-full: #E0565B; --c-mine: #9B6BDF; --c-wish: #2C86D1; --c-off: #B9B3A8; }
 .cal { display: grid; gap: 10px; }
 .cal-head { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 8px; }
 .cal-title { font-size: 1.15rem; text-align: center; text-transform: capitalize; }
@@ -333,12 +334,12 @@ button.back .arrow { font-size: 40px; line-height: .8; font-weight: 900; -webkit
 summary { cursor: pointer; padding: 8px 0; font-weight: 600; color: var(--petrol); }
 
 /* ---------- Ferien, Feiertage, freie Tage im Kalender ---------- */
-.we { --fb: #E3ECF5; } .fk.ferien { --fb: #FFF6D8; --ft: #6B4A00; } .fk.ferien.we { --fb: #F6E7B4; } .fk.feiertag { --fb: #F9CFC6; --ft: #8A2A1C; } .fk.eigen, .fk.beweglich { --fb: #E7DFF1; --ft: #4E3A6E; }
-.dot.fk, .pill.fk, .cal-month .day.fk, .tg-day.fk, .mini-grid .md.fk, .dot.we, .cal-month .day.we, .tg-day.we, .mini-grid .md.we { background: var(--fb); }
+.fk.ferien, .fk.beweglich { --fb: #FFF6D8; --ft: #6B4A00; } .fk.feiertag { --fb: #FBD9A8; --ft: #6E3F00; }
+.dot.fk, .pill.fk, .cal-month .day.fk, .tg-day.fk, .mini-grid .md.fk { background: var(--fb); }
 .tg-col.we { background: #F1F6FA; }
-.dot.fk, .dot.we { box-shadow: inset 0 0 0 1px rgba(46, 52, 43, .22); }
+.dot.fk { box-shadow: inset 0 0 0 1px rgba(46, 52, 43, .22); }
 .pill.fk, .mini-grid .md.fk { color: var(--ft); }
-.cal-month .day.fk.sel, .cal-month .day.we.sel { background: var(--fb); }
+.cal-month .day.fk.sel { background: var(--fb); }
 .fl { display: block; position: relative; height: 12px; pointer-events: none; }
 .fl b { position: absolute; left: 0; top: 0; z-index: 1; font-size: 10px; line-height: 12px; font-weight: 800; letter-spacing: -.02em; text-align: center; color: var(--ft); white-space: nowrap; overflow: hidden; }
 /* ---------- Zahlungsstand (nur Anzeige) ---------- */
@@ -384,3 +385,10 @@ input[type="file"] { padding: 8px; }
 @media (prefers-reduced-motion: reduce) { .reminder.slide { animation: none; } }
 .bring { font-size: 1.1rem; } .bring strong { font-size: 1.35rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .btn-link { display: flex; align-items: center; justify-content: center; min-height: 48px; padding: 10px 18px; border-radius: 12px; background: var(--petrol); color: #fff; font-weight: 700; text-align: center; text-decoration: none; }
+/* Unterschrift, Unterlagentext, naechste freie Termine */
+.doc-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 38vh; overflow-y: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px; background: #fff; font-size: 15px; }
+.sign-pad { display: block; width: 100%; height: 170px; background: #fff; border: 1.5px dashed var(--petrol); border-radius: var(--radius-sm); touch-action: none; }
+.sign-img { width: 100%; max-width: 420px; background: #fff; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.next-free .line:first-of-type { border-top: 0; }
+.pill.asked, .pill.info { white-space: normal; }
+.check input { flex: none; }
