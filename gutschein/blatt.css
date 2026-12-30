@@ -1,0 +1,43 @@
+/* Reitgutschein: ein A4-Blatt (210 × 297). Alle Maße in --u = 1 mm auf A4, am Bildschirm verkleinert. */
+@font-face { font-family: "Pagella"; src: url("../assets/pagella-regular.woff") format("woff"); font-display: swap; }
+@font-face { font-family: "Pagella"; src: url("../assets/pagella-italic.woff") format("woff"); font-style: italic; font-display: swap; }
+
+.login .panel:has(.sheet-wrap) { max-width: 640px; }
+.sheet-wrap { container-type: inline-size; }
+.sheet {
+  --u: calc(100cqw / 210); --gold: #A98235; --gold-text: #7D5A17;
+  position: relative; width: 100%; height: calc(296 * var(--u)); overflow: hidden;
+  background: #fff; color: var(--petrol); text-align: center; line-height: 1.1;
+  font-family: "Pagella", "Palatino Linotype", Palatino, Georgia, serif;
+  box-shadow: 0 2px 6px rgba(46, 52, 43, .14), 0 14px 36px rgba(46, 52, 43, .16);
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.sheet-frame { position: absolute; inset: 0; width: 100%; height: 100%; }
+.sheet-in {
+  position: absolute; inset: calc(17 * var(--u)) calc(20 * var(--u)) calc(16 * var(--u));
+  display: flex; flex-direction: column; align-items: center;
+}
+.sheet-shoe { width: calc(130 * var(--u)); height: calc(132.7 * var(--u)); flex: none; }
+.sheet-title { font-weight: 400; font-size: calc(27 * var(--u)); letter-spacing: -.02em; line-height: 1; margin-top: calc(1 * var(--u)); }
+.sheet-for { font-style: italic; font-size: calc(8 * var(--u)); color: var(--gold-text); margin-top: calc(4 * var(--u)); }
+.sheet-name { font-style: italic; font-size: calc(19 * var(--u)); line-height: 1.05; overflow-wrap: anywhere; }
+.sheet-name.long { font-size: calc(11 * var(--u)); }
+.sheet-rule { width: calc(96 * var(--u)); height: calc(9 * var(--u)); margin: calc(3 * var(--u)) 0 calc(2 * var(--u)); flex: none; }
+.sheet-what { font-size: calc(10.5 * var(--u)); overflow-wrap: anywhere; }
+.sheet-what.long { font-size: calc(7.5 * var(--u)); }
+.sheet-wish { font-size: calc(6 * var(--u)); color: var(--ink); margin-top: calc(4 * var(--u)); }
+.sheet-from { font-style: italic; font-size: calc(10 * var(--u)); overflow-wrap: anywhere; margin-top: calc(1 * var(--u)); }
+.sheet-from.long { font-size: calc(7.5 * var(--u)); }
+.sheet-foot { margin-top: auto; display: flex; align-items: center; gap: calc(4 * var(--u)); text-align: left; font-size: calc(4.8 * var(--u)); line-height: 1.3; color: var(--ink); }
+.sheet-foot img { width: auto; height: calc(15 * var(--u)); }
+.sheet-foot strong { font-weight: 400; font-size: calc(6 * var(--u)); color: var(--petrol); }
+
+/* Kein Seitenrand: so druckt der Browser auch die Adresszeile mit dem geheimen Link nicht mit */
+@page { size: A4 portrait; margin: 0; }
+@media print {
+  html, body { margin: 0; background: #fff; }
+  .gift-page .hero, .gift-page .brand, .no-print { display: none !important; }
+  .login { display: block; min-height: 0; }
+  .login .panel, .login .panel:has(.sheet-wrap) { display: block; max-width: none; width: 100%; margin: 0; padding: 0; }
+  .sheet { box-shadow: none; break-inside: avoid; }
+}
