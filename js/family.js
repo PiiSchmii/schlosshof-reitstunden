@@ -772,7 +772,7 @@ function calItems() {
     if (!extra.has(b.slot_id)) extra.set(b.slot_id, { id: b.slot_id, start: b.starts_at, end: b.ends_at, kind: 'own', title: b.type_label, color: b.is_future && onlyAsked(b.slot_id) ? 'wish' : 'mine', refs: [] });
     extra.get(b.slot_id).refs.push(b);
   });
-  return items.concat([...extra.values()], wishItems(), [...past.values()].map((s) => ({ id: s.id, start: s.starts_at, end: s.ends_at, kind: 'past', title: s.type_label, color: 'past' })));
+  return items.concat([...extra.values()], wishItems(), [...past.values()].map((s) => ({ id: s.id, start: s.starts_at, end: s.ends_at, kind: 'past', title: [s.type_label, ...(s.mine || [])].join(' · '), color: (s.mine || []).length ? 'mine' : 'past' })));
 }
 
 // Unter dem Kalender zum Ausklappen: die übrigen freien Termine in der Woche des gewählten Tages
