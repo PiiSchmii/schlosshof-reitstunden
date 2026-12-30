@@ -257,7 +257,7 @@ button.block { white-space: normal; }
 /* 5 Reiter unten: dürfen schmaler werden */
 .tabbar button { min-width: 0; padding-left: 2px; padding-right: 2px; font-size: 12px; overflow: hidden; }
 /* ---------- Kalender (Tag / Woche / Monat / Jahr) ---------- */
-:root { --c-free: #3FA66B; --c-full: #E0565B; --c-mine: #0F4C4C; --c-wish: #9B6BDF; --c-off: #B9B3A8; }
+:root { --c-free: #3FA66B; --c-full: #E0565B; --c-mine: #0F4C4C; --c-wish: #9B6BDF; --c-off: #8C857A; --c-past: #CDC7BB; }
 .cal { display: grid; gap: 10px; }
 .cal-head { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: 8px; }
 .cal-title { font-size: 1.15rem; text-align: center; text-transform: capitalize; }
@@ -265,7 +265,8 @@ button.block { white-space: normal; }
 .cal-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; color: var(--ink-soft); }
 .cal-legend span { display: inline-flex; align-items: center; gap: 6px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
-.free { --c: var(--c-free); } .full { --c: var(--c-full); } .mine { --c: var(--c-mine); } .wish { --c: var(--c-wish); } .off { --c: var(--c-off); }
+.free { --c: var(--c-free); } .full { --c: var(--c-full); } .mine { --c: var(--c-mine); } .wish { --c: var(--c-wish); } .off { --c: var(--c-off); } .past { --c: var(--c-past); }
+.tg-ev.past { color: var(--ink); }
 .dot, .bar, .cal-item-bar { background: var(--c, var(--c-off)); }
 .pill.free, .pill.full { --c: initial; }
 
