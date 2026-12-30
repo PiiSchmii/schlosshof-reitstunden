@@ -36,17 +36,22 @@ const shoe = (n = ++serial) => draw(`<svg class="sheet-shoe" viewBox="5 3 290 29
 const rule = () => draw(`<svg class="sheet-rule" viewBox="0 0 96 9" aria-hidden="true"><g fill="none" stroke="${GOLD}"><path d="M0 4.500H39M57 4.500H96" stroke-width=".45"/><path d="M45.600 8C43.200 5.500 43.300 1.200 48 1.200C52.700 1.200 52.800 5.500 50.400 8" stroke-width="1.500"/></g><circle cx="40.500" cy="4.500" r=".8" fill="${GOLD}"/><circle cx="55.500" cy="4.500" r=".8" fill="${GOLD}"/></svg>`);
 
 const line = (cls, text, max) => h('p', { class: `${cls}${String(text).length > max ? ' long' : ''}` }, text);
+// Betrag wie auf Papier: alte Beträge durchgestrichen, der Rest steht daneben
+const amountLine = ({ old, now }) => {
+  const rest = now === null ? '' : `noch ${euro(now)}`;
+  return h('p', { class: `sheet-what sheet-rest${[...old.map(euro), rest].join(' ').length > 22 ? ' many' : ''}` }, old.map((n) => [h('s', { 'aria-label': `vorher ${euro(n)}` }, euro(n)), ' ']), rest ? h('strong', null, rest) : null, h('span', null, ' für Reitstunden'));
+};
 
 // Stempel mit dem Schlosshof-Logo: kommt drauf, wenn alles eingelöst ist
 const stamp = (at) => h('div', { class: 'sheet-stamp' }, h('img', { src: LOGO, alt: '' }), h('strong', null, 'Eingelöst'), at ? h('span', null, date(at)) : null);
 
-export function giftSheet({ name, title, giver, occasion, paid, done, doneAt }) {
-  return h('div', { class: 'sheet-wrap' }, h('article', { class: occasion ? 'sheet with-occasion' : 'sheet' }, frame(),
+export function giftSheet({ name, title, giver, occasion, paid, done, doneAt, balance = null }) {
+  return h('div', { class: 'sheet-wrap' }, h('article', { class: `sheet${occasion ? ' with-occasion' : ''}${balance ? ' with-rest' : ''}` }, frame(),
     h('div', { class: 'sheet-in' }, shoe(),
       h('h2', { class: 'sheet-title' }, 'Reitgutschein'),
       occasion ? line('sheet-occasion', occasion, 24) : null,
       h('p', { class: 'sheet-for' }, 'für'), line('sheet-name', name, 16), rule(),
-      line('sheet-what', title, 30),
+      balance ? amountLine(balance) : line('sheet-what', title, 30),
       h('p', { class: 'sheet-wish' }, 'Viel Freude auf dem Pferd wünscht dir'), line('sheet-from', giver, 28),
       h('div', { class: 'sheet-foot' }, h('img', { src: LOGO, alt: '' }),
         h('p', null, h('strong', null, 'Pferdepension Schlosshof'), h('br'), paid ? `Holzgerlingen, bezahlt am ${date(paid)}` : 'Holzgerlingen, noch nicht bezahlt'))),
@@ -64,8 +69,21 @@ export function giftStatus(g) {
   if (g.kind === 'betrag') return left > 0 ? ['part', left < Number(g.amount) ? `Noch ${euro(left)} von ${euro(g.amount)} übrig` : `${euro(left)} noch frei`] : ['new', 'Für gebuchte Stunden eingeplant'];
   return left > 0 ? ['part', `Noch ${lessons(left)} frei${over ? `, ${over} eingelöst` : ''}`] : ['new', over ? `${over} eingelöst, Rest ist gebucht` : 'Schon gebucht'];
 }
-const useLines = (g) => (g.uses.length ? h('ul', { class: 'plain small' }, g.uses.map((u) => h('li', null, `${fmt.short(u.at)}: ${u.title}${u.amount ? `, ${euro(u.amount)}` : ''} ${u.over ? 'eingelöst' : 'eingeplant'}`))) : null);
-const sheetOf = (g) => giftSheet({ name: g.name, title: g.title, giver: g.giver, occasion: g.occasion, paid: g.paid_at, done: g.done, doneAt: g.done_at });
+// Restbetrag nach jeder Einlösung, in Cent gerechnet
+const restAfter = (g) => { let c = Math.round(Number(g.amount) * 100); return g.uses.map((u) => { c -= Math.round(Number(u.amount || 0) * 100); return c / 100; }); };
+const useLines = (g) => {
+  const rest = g.kind === 'betrag' ? restAfter(g) : [];
+  return g.uses.length ? h('ul', { class: 'plain small' }, g.uses.map((u, i) => h('li', null, `${fmt.short(u.at)}: ${u.title}${u.amount ? `, ${euro(u.amount)}` : ''} ${u.over ? 'eingelöst' : 'eingeplant'}${rest[i] > 0 ? `, danach noch ${euro(rest[i])}` : ''}`))) : null;
+};
+// Was auf dem Gutschein durchgestrichen ist und was noch gilt. Bei vielen Einlösungen: der erste und der letzte alte Betrag
+function balanceOf(g) {
+  if (g.kind !== 'betrag' || g.status !== 'bezahlt' || (!g.uses.length && !g.refunded)) return null;
+  const all = [Number(g.amount), ...restAfter(g)].filter((n) => n > 0);
+  const gone = g.done || g.refunded; const now = Number(g.left);
+  const old = all.filter((n) => gone || n > now);
+  return { old: old.length > 2 ? [old[0], old[old.length - 1]] : old, now: gone ? null : now };
+}
+const sheetOf = (g) => giftSheet({ name: g.name, title: g.title, giver: g.giver, occasion: g.occasion, paid: g.paid_at, done: g.done, doneAt: g.done_at, balance: balanceOf(g) });
 
 export function giftMini(g, { note = null, big = null, extra = null } = {}) {
   const [cls, text] = giftStatus(g);
