@@ -32,12 +32,26 @@
 .sheet-foot img { width: auto; height: calc(15 * var(--u)); }
 .sheet-foot strong { font-weight: 400; font-size: calc(6 * var(--u)); color: var(--petrol); }
 
-/* Kein Seitenrand: so druckt der Browser auch die Adresszeile mit dem geheimen Link nicht mit */
-@page { size: A4 portrait; margin: 0; }
-@media print {
-  html, body { margin: 0; background: #fff; }
-  .gift-page .hero, .gift-page .brand, .no-print { display: none !important; }
-  .login { display: block; min-height: 0; }
-  .login .panel, .login .panel:has(.sheet-wrap) { display: block; max-width: none; width: 100%; margin: 0; padding: 0; }
-  .sheet { box-shadow: none; break-inside: avoid; }
+/* Anlass, z. B. "Zu Ostern": das Hufeisen macht etwas Platz */
+.sheet-occasion { font-style: italic; font-size: calc(9 * var(--u)); color: var(--gold-text); margin-top: calc(3 * var(--u)); overflow-wrap: anywhere; }
+.sheet-occasion.long { font-size: calc(7 * var(--u)); }
+.with-occasion .sheet-shoe { width: calc(116 * var(--u)); height: calc(118.4 * var(--u)); }
+.with-occasion .sheet-for { margin-top: calc(2 * var(--u)); }
+
+/* Stempel mit dem Schlosshof-Logo */
+.sheet-stamp {
+  position: absolute; right: calc(13 * var(--u)); bottom: calc(13 * var(--u)); width: calc(50 * var(--u)); height: calc(50 * var(--u));
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: calc(1 * var(--u));
+  border: calc(1.6 * var(--u)) solid var(--petrol); border-radius: 50%; outline: calc(.6 * var(--u)) solid var(--petrol); outline-offset: calc(-3.4 * var(--u));
+  background: rgba(255, 255, 255, .86); transform: rotate(-14deg); line-height: 1;
 }
+.sheet-stamp img { width: auto; height: calc(20 * var(--u)); }
+.sheet-stamp strong { font-weight: 700; font-size: calc(6.8 * var(--u)); text-transform: uppercase; letter-spacing: .04em; }
+.sheet-stamp span { font-size: calc(4.8 * var(--u)); }
+
+/* Kleiner Gutschein in der App, Antippen zeigt ihn groß */
+.gift-mini { display: grid; grid-template-columns: 124px 1fr; gap: 14px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); }
+h2 + .gift-mini { border-top: 0; padding-top: 0; }
+.gift-mini > .stack { gap: 6px; min-width: 0; overflow-wrap: anywhere; }
+button.gift-mini-sheet { display: block; width: 124px; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: none; font-weight: 400; }
+.gift-mini-sheet .sheet { box-shadow: 0 1px 3px rgba(46, 52, 43, .3); }

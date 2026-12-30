@@ -1,0 +1,9 @@
+/* Kein Seitenrand: so druckt der Browser auch die Adresszeile mit dem geheimen Link nicht mit */
+@page { size: A4 portrait; margin: 0; }
+@media print {
+  html, body { margin: 0; background: #fff; }
+  .gift-page .hero, .gift-page .brand, .no-print { display: none !important; }
+  .login { display: block; min-height: 0; }
+  .login .panel, .login .panel:has(.sheet-wrap) { display: block; max-width: none; width: 100%; margin: 0; padding: 0; }
+  .sheet { box-shadow: none; break-inside: avoid; }
+}
