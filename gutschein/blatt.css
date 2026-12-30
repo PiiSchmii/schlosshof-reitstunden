@@ -25,6 +25,11 @@
 .sheet-rule { width: calc(96 * var(--u)); height: calc(9 * var(--u)); margin: calc(3 * var(--u)) 0 calc(2 * var(--u)); flex: none; }
 .sheet-what { font-size: calc(10.5 * var(--u)); overflow-wrap: anywhere; }
 .sheet-what.long { font-size: calc(7.5 * var(--u)); }
+.sheet-rest { font-size: calc(13 * var(--u)); line-height: 1; }
+.sheet-rest.many { font-size: calc(9.5 * var(--u)); }
+.sheet-rest s { color: var(--gold-text); text-decoration-thickness: calc(.6 * var(--u)); margin-right: calc(2 * var(--u)); }
+.sheet-rest strong { font-weight: 400; }
+.sheet-rest span { display: block; font-size: calc(7 * var(--u)); margin-top: calc(1 * var(--u)); }
 .sheet-wish { font-size: calc(6 * var(--u)); color: var(--ink); margin-top: calc(4 * var(--u)); }
 .sheet-from { font-style: italic; font-size: calc(10 * var(--u)); overflow-wrap: anywhere; margin-top: calc(1 * var(--u)); }
 .sheet-from.long { font-size: calc(7.5 * var(--u)); }
@@ -36,6 +41,7 @@
 .sheet-occasion { font-style: italic; font-size: calc(9 * var(--u)); color: var(--gold-text); margin-top: calc(3 * var(--u)); overflow-wrap: anywhere; }
 .sheet-occasion.long { font-size: calc(7 * var(--u)); }
 .with-occasion .sheet-shoe { width: calc(116 * var(--u)); height: calc(118.4 * var(--u)); }
+.with-rest .sheet-shoe { width: calc(104 * var(--u)); height: calc(106.2 * var(--u)); }
 .with-occasion .sheet-for { margin-top: calc(2 * var(--u)); }
 
 /* Stempel mit dem Schlosshof-Logo */
