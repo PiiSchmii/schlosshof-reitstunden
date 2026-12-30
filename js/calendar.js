@@ -10,7 +10,7 @@ export const VIEWS = [
 ];
 const WD = ['Mo.', 'Di.', 'Mi.', 'Do.', 'Fr.', 'Sa.', 'So.'];
 const MONTHS = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
-const COLOR_ORDER = { mine: 0, wish: 1, free: 2, full: 3, off: 4 };
+const COLOR_ORDER = { mine: 0, wish: 1, free: 2, full: 3, off: 4, past: 5 };
 
 export const startOfDay = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 export const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };

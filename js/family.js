@@ -755,7 +755,11 @@ const onlyAsked = (slotId) => {
 };
 
 function calItems() {
-  const slots = state.slots || [];
+  // Vorbei: nur noch die Art der Stunde, nie freie Plätze. Eigene gebuchte Stunden bleiben ganz normal sichtbar.
+  const over = (s) => new Date(s.starts_at) <= new Date();
+  const mineIds = new Set((state.bookings || []).filter((b) => b.status !== 'storniert').map((b) => b.slot_id));
+  const past = new Map([...(state.past_slots || []), ...(state.slots || []).filter(over)].filter((s) => !mineIds.has(s.id)).map((s) => [s.id, s]));
+  const slots = (state.slots || []).filter((s) => !over(s));
   const ids = new Set(slots.map((s) => s.id));
   const items = slots.map((s) => ({
     id: s.id, start: s.starts_at, end: s.ends_at, kind: 'slot', ref: s,
@@ -768,7 +772,7 @@ function calItems() {
     if (!extra.has(b.slot_id)) extra.set(b.slot_id, { id: b.slot_id, start: b.starts_at, end: b.ends_at, kind: 'own', title: b.type_label, color: b.is_future && onlyAsked(b.slot_id) ? 'wish' : 'mine', refs: [] });
     extra.get(b.slot_id).refs.push(b);
   });
-  return items.concat([...extra.values()], wishItems());
+  return items.concat([...extra.values()], wishItems(), [...past.values()].map((s) => ({ id: s.id, start: s.starts_at, end: s.ends_at, kind: 'past', title: s.type_label, color: 'past' })));
 }
 
 // Unter dem Kalender zum Ausklappen: die übrigen freien Termine in der Woche des gewählten Tages
@@ -777,7 +781,7 @@ function weekFree() {
   if (cal.view === 'jahr') return null;
   const from = mondayOf(cal.selected); const to = addDays(from, 7);
   const list = (state.slots || []).filter((s) => { const d = new Date(s.starts_at); return d >= from && d < to && startOfDay(d).getTime() !== cal.selected.getTime(); })
-    .filter((s) => s.free > 0 && s.bookable && state.riders.some((r) => !(s.my_rider_ids || []).includes(r.id) && allowed(s, r.id)))
+    .filter((s) => s.free > 0 && s.bookable && new Date(s.starts_at) > new Date() && state.riders.some((r) => !(s.my_rider_ids || []).includes(r.id) && allowed(s, r.id)))
     .sort((a, b) => new Date(a.starts_at) - new Date(b.starts_at));
   if (!list.length) return null;
   return h('details', { class: 'card compact next-free', open: weekOpen, ontoggle: (e) => { weekOpen = e.currentTarget.open; } },
@@ -790,6 +794,7 @@ function weekFree() {
 }
 
 function calDetail(it) {
+  if (it.kind === 'past') return h('div', { class: 'slot-mini' }, h('span', null, it.title));
   if (it.kind === 'wish') {
     const open = it.ref.status === 'offen';
     return h('article', { class: 'card compact' }, h('strong', null, `${it.ref.rider_name} · ${it.ref.type_label}`),
@@ -816,7 +821,7 @@ function viewSlots() {
       freeDays: state.free_days,
       items, view: cal.view, cursor: cal.cursor, selected: cal.selected,
       legend: [{ color: 'free', label: 'frei' }, { color: 'full', label: 'ausgebucht' }, { color: 'mine', label: 'von dir gebucht' }, { color: 'wish', label: 'von dir angefragt' },
-        ...(items.some((i) => i.color === 'off') ? [{ color: 'off', label: 'abgelehnt' }] : []), ...FREE_LEGEND],
+        ...(items.some((i) => i.color === 'off') ? [{ color: 'off', label: 'abgelehnt' }] : []), ...(items.some((i) => i.color === 'past') ? [{ color: 'past', label: 'vorbei' }] : []), ...FREE_LEGEND],
       onChange: (next) => { Object.assign(cal, next); saveView(CAL_KEY, cal.view); render(); },
       dayDetail: (date, list) => dayList(list, calDetail),
     }), weekFree()];
